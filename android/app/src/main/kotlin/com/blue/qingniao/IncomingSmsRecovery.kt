@@ -46,7 +46,7 @@ internal object IncomingSmsRecovery {
 
     fun restore(context: Context) {
         val app = context.applicationContext
-        MessageIo.smsIntakeExecutor.execute {
+        MessageIo.smsDeliveryExecutor.execute {
             try {
                 IncomingSmsStore(app).use { store ->
                     if (store.hasPending() && SmsAccess.isDefaultSmsApp(app)) {
@@ -77,25 +77,40 @@ internal object IncomingSmsRecovery {
         }
     }
 
+    // Both the receiver and the job call these methods on the serial delivery executor.
+    fun deliverPending(context: Context, key: String) {
+        IncomingSmsStore(context).use { store ->
+            val message = store.pending(key) ?: return
+            store.attempted(key)
+            if (delivery(context, store::complete).deliver(message)) store.pruneReceipts()
+        }
+    }
+
+    fun deliverWithoutJournal(context: Context, message: IncomingSms) {
+        val direct = delivery(context, markComplete = {})
+        check(direct.deliver(message)) { "Default SMS role unavailable" }
+    }
+
+    private fun delivery(context: Context, markComplete: (String) -> Unit) =
+        IncomingSmsDelivery(object : IncomingSmsDelivery.Target {
+            override fun isDefaultSmsApp() = SmsAccess.isDefaultSmsApp(context)
+            override fun persist(message: IncomingSms) = SmsRepository.persistIncoming(context, message)
+            override fun complete(key: String) = markComplete(key)
+            override fun notify(message: IncomingSms, saved: SavedIncomingSms) {
+                Notifications.showSms(context, message.address, message.body, message.subscriptionId, saved.threadId)
+            }
+            override fun notificationFailed(error: Exception) {
+                Log.w(TAG, "SMS saved; notification unavailable: ${error.javaClass.simpleName}")
+            }
+        })
+
     /** Returns whether a later job should retry. A provider call may outlive this batch budget. */
     fun drain(context: Context, stopped: () -> Boolean = { false }): Boolean {
         if (stopped() || !SmsAccess.isDefaultSmsApp(context)) return false
         val deadline = SystemClock.elapsedRealtime() + 5_000
         return try {
             IncomingSmsStore(context).use { store ->
-                val delivery = IncomingSmsDelivery(object : IncomingSmsDelivery.Target {
-                    override fun isDefaultSmsApp() = SmsAccess.isDefaultSmsApp(context)
-                    override fun persist(message: IncomingSms) = SmsRepository.persistIncoming(context, message)
-                    override fun complete(key: String) = store.complete(key)
-                    override fun notify(message: IncomingSms, saved: SavedIncomingSms) {
-                        // Stay inside the job lifetime until the notification attempt completes.
-                        Notifications.showSms(context, message.address, message.body,
-                            message.subscriptionId, saved.threadId)
-                    }
-                    override fun notificationFailed(error: Exception) {
-                        Log.w(TAG, "SMS saved; notification unavailable: ${error.javaClass.simpleName}")
-                    }
-                })
+                val delivery = delivery(context, store::complete)
                 // Rotate failed rows by attempted_at, so one broken row cannot starve newer SMS.
                 var delivered = false
                 for (message in store.pending(20)) {

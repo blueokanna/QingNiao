@@ -68,7 +68,7 @@ python tool/compose_previews.py
 | Languages and accessibility | Ten language catalogs, RTL, system font scaling and reduced-motion support |
 | App updates | Stable GitHub Releases, automatic foreground checks, download progress, package/signature verification and system-confirmed installation |
 
-Recycling applies only to codes unread when loaded and fully visible in a foreground conversation for about two seconds. Scrolling, backgrounding or entering selection interrupts the timer. Marking all read does not trigger recycling, and notification expiry does not delete a message. Missed scheduled messages remain available for review instead of being sent in a burst after reboot.
+Verification codes stay in the conversation by default. If you enable recycling, a code moves to the trash only if it was unread when loaded and fully visible in a foreground conversation for about two seconds. Scrolling, backgrounding or entering selection interrupts the timer. Marking all read does not trigger recycling. Missed scheduled messages remain available for review after reboot.
 
 ## Design and rendering
 

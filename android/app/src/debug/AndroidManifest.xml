@@ -8,6 +8,7 @@
         <!-- 仅 debug 构建：用 adb 广播验证通知/短信链路，release 不包含。 -->
         <receiver
             android:name=".DebugNotifyReceiver"
+            android:permission="android.permission.DUMP"
             android:exported="true">
             <intent-filter>
                 <action android:name="com.blue.qingniao.DEBUG_NOTIFY" />

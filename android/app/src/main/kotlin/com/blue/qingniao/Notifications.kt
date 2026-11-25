@@ -4,7 +4,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -175,31 +174,10 @@ object Notifications {
         try {
             manager.notify(identity.tag, id, builder.build())
             manager.notify(SUMMARY_ID, summary)
-            if (promoted) scheduleExpiry(context, identity)
         } catch (_: SecurityException) {
         }
     }
 
-    
-    private fun scheduleExpiry(context: Context, identity: MessageNotificationIdentity) {
-        try {
-            val alarm = context.getSystemService(AlarmManager::class.java)
-            val pending = PendingIntent.getBroadcast(
-                context,
-                identity.id,
-                Intent(context, NotificationExpiryReceiver::class.java)
-                    .setData(Uri.parse(identity.actionUri("expiry")))
-                    .putExtra(EXTRA_TAG, identity.tag)
-                    .putExtra("id", identity.id),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            alarm.set(AlarmManager.RTC, System.currentTimeMillis() + 15 * 60 * 1000L, pending)
-        } catch (_: Exception) {
-
-        }
-    }
-
-    
     fun showProgress(
         context: Context,
         address: String,

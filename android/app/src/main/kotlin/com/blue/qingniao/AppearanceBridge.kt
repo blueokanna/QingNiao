@@ -20,7 +20,7 @@ class AppearanceBridge(private val activity: Activity) {
         "motion" to setOf("full", "balanced", "reduced"),
         "bubble" to setOf("soft", "capsule", "cookie")
     )
-    private val booleans = setOf("useDynamic", "amoled", "morph", "delivery", "notifications", "preview", "sendDelay", "lowPowerAurora", "fluidCloud")
+    private val booleans = setOf("useDynamic", "amoled", "morph", "delivery", "notifications", "preview", "recycleReadCodes", "sendDelay", "lowPowerAurora", "fluidCloud")
 
     fun handle(call: MethodCall, result: MethodChannel.Result): Boolean {
         when (call.method) {

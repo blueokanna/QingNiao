@@ -339,13 +339,13 @@ class AuroraBridge(private val activity: Activity) {
         val contacts = contacts()
         val threads = linkedMapOf<Long, Conversation>()
 
-        context.contentResolver.query(
+        checkNotNull(context.contentResolver.query(
             Telephony.Sms.CONTENT_URI,
             arrayOf("_id", "thread_id", "address", "body", "date", "type", "read", "sub_id"),
             null,
             null,
             "date DESC, _id DESC",
-        )?.use { cursor ->
+        )) { "SMS inbox unavailable" }.use { cursor ->
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(0)
                 if (id in hidden) continue
@@ -365,13 +365,13 @@ class AuroraBridge(private val activity: Activity) {
             }
         }
 
-        context.contentResolver.query(
+        checkNotNull(context.contentResolver.query(
             Telephony.Mms.CONTENT_URI,
             arrayOf("_id", "thread_id", "date", "msg_box", "sub_id", "sub", "read"),
             null,
             null,
             "date DESC",
-        )?.use { cursor ->
+        )) { "MMS inbox unavailable" }.use { cursor ->
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(0)
                 if (MessageIdentity.mms(id) in hidden) continue
@@ -401,20 +401,20 @@ class AuroraBridge(private val activity: Activity) {
         val lowered = query.trim().lowercase()
         val matches = mutableSetOf<Long>()
         if (lowered.isNotEmpty()) {
-            context.contentResolver.query(
+            checkNotNull(context.contentResolver.query(
                 Telephony.Sms.CONTENT_URI,
                 arrayOf("thread_id"),
                 "address LIKE ? OR body LIKE ?",
                 arrayOf("%$query%", "%$query%"),
                 null,
-            )?.use { cursor -> while (cursor.moveToNext()) matches.add(cursor.getLong(0)) }
-            context.contentResolver.query(
+            )) { "SMS inbox unavailable" }.use { cursor -> while (cursor.moveToNext()) matches.add(cursor.getLong(0)) }
+            checkNotNull(context.contentResolver.query(
                 Telephony.Mms.CONTENT_URI,
                 arrayOf("thread_id"),
                 "subj LIKE ?",
                 arrayOf("%$query%"),
                 null,
-            )?.use { cursor -> while (cursor.moveToNext()) matches.add(cursor.getLong(0)) }
+            )) { "MMS inbox unavailable" }.use { cursor -> while (cursor.moveToNext()) matches.add(cursor.getLong(0)) }
         }
         return threads.values
             .asSequence()
@@ -504,13 +504,13 @@ class AuroraBridge(private val activity: Activity) {
         val page = MessagePageCursor(beforeDate, before)
         val rows = mutableListOf<Map<String, Any?>>()
 
-        context.contentResolver.query(
+        checkNotNull(context.contentResolver.query(
             Telephony.Sms.CONTENT_URI,
             arrayOf("_id", "thread_id", "address", "body", "date", "type", "read", "sub_id", "status"),
             "thread_id=? AND date<=?",
             arrayOf(threadId.toString(), beforeDate.toString()),
             "date DESC, _id DESC",
-        )?.use { cursor ->
+        )) { "SMS history unavailable" }.use { cursor ->
             while (cursor.moveToNext() && rows.size < limit) {
                 val id = cursor.getLong(0)
                 if (id in hidden || !page.includes(cursor.getLong(4), id)) continue
@@ -536,13 +536,13 @@ class AuroraBridge(private val activity: Activity) {
         }
 
         var mmsCount = 0
-        context.contentResolver.query(
+        checkNotNull(context.contentResolver.query(
             Telephony.Mms.CONTENT_URI,
             arrayOf("_id", "thread_id", "date", "msg_box", "sub_id", "sub", "read"),
             "thread_id=? AND date<=?",
             arrayOf(threadId.toString(), (beforeDate / 1000).toString()),
             "date DESC, _id ASC",
-        )?.use { cursor ->
+        )) { "MMS history unavailable" }.use { cursor ->
             while (cursor.moveToNext() && mmsCount < limit) {
                 val id = cursor.getLong(0)
                 if (MessageIdentity.mms(id) in hidden) continue

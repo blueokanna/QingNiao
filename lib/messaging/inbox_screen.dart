@@ -516,7 +516,10 @@ class _InboxScreenState extends State<InboxScreen> {
                   ),
                 if (hub.loading && hub.threads.isEmpty)
                   const SliverToBoxAdapter(child: _InboxSkeleton()),
-                if (!hub.loading && hub.access.ready && hub.threads.isEmpty)
+                if (!hub.loading &&
+                    hub.error == null &&
+                    hub.access.ready &&
+                    hub.threads.isEmpty)
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsetsDirectional.only(top: 30),

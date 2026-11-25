@@ -9,8 +9,12 @@ import org.json.JSONObject
 class QingniaoApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        FirebaseConfiguration.initialize(this)
-        IncomingSmsRecovery.restore(this)
+        if (getSharedPreferences("network_push", MODE_PRIVATE).getBoolean("enabled", false)) {
+            FirebaseConfiguration.initialize(this)
+        }
+        // A cold SMS broadcast has a system deadline. Never open an empty journal
+        // ahead of intake; the first broadcast creates it when it enqueues the SMS.
+        if (getDatabasePath(IncomingSmsStore.DATABASE_NAME).exists()) IncomingSmsRecovery.restore(this)
     }
 }
 
@@ -35,6 +39,7 @@ object FirebaseConfiguration {
     }
 
     @Synchronized fun status(context: Context): Map<String, Any?> {
+        initialize(context)
         val active = current()?.options
         val desired = runCatching { desired(context) }.getOrNull()
         val restart = active != desired

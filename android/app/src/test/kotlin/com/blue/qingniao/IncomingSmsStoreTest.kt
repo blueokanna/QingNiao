@@ -44,6 +44,7 @@ class IncomingSmsStoreTest {
         val pending = store.pending(20)
         assertEquals(2, pending.size)
         assertEquals(setOf(sms, message(subscription = 51)), pending.toSet())
+        assertEquals(sms, store.pending(sms.key))
     }
 
     @Test fun completedReceiptClearsPrivateContentAndSuppressesReplayAfterReopen() {
@@ -53,6 +54,7 @@ class IncomingSmsStoreTest {
         reopen()
         store.enqueue(sms.copy(receivedAt = 9999))
         assertFalse(store.hasPending())
+        assertNull(store.pending(sms.key))
         store.readableDatabase.rawQuery(
             "SELECT address,body,service_center,completed_at FROM incoming_sms WHERE receipt_key=?",
             arrayOf(sms.key),

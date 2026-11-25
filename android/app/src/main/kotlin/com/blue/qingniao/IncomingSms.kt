@@ -31,8 +31,17 @@ internal data class IncomingSms(
             if (!SmsSubscriptionIdentity.validId(subscriptionId) && slotIndex >= 0) {
                 add("slot:$slotIndex".toByteArray(Charsets.UTF_8))
             }
-            return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            return digest.digest().toLowerHex()
         }
+    }
+}
+
+internal fun ByteArray.toLowerHex(): String = buildString(size * 2) {
+    val digits = "0123456789abcdef"
+    for (byte in this@toLowerHex) {
+        val value = byte.toInt() and 0xff
+        append(digits[value ushr 4])
+        append(digits[value and 15])
     }
 }
 

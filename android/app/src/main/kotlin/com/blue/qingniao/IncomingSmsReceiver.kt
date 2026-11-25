@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
+import android.os.SystemClock
 import android.provider.Telephony
 import android.util.Log
 import java.util.concurrent.atomic.AtomicBoolean
@@ -17,45 +19,44 @@ import java.util.concurrent.atomic.AtomicLong
 class IncomingSmsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.SMS_DELIVER_ACTION) return
-        val message = decodeIncomingSms(context, intent) ?: return
         val app = context.applicationContext
-        val pending = goAsync()
+        val completion = SmsBroadcastCompletion(goAsync())
         MessageIo.smsIntakeExecutor.execute {
-            var fallbackStarted = false
-            try {
+            val message = decodeIncomingSms(app, intent)
+            if (message == null) {
+                completion.finish()
+                return@execute
+            }
+            val journaled = try {
                 IncomingSmsStore(app).use { it.enqueue(message) }
-                IncomingSmsRecovery.schedule(app)
-                IncomingSmsRecovery.drainSoon(app)
+                true
             } catch (error: Exception) {
                 Log.e("IncomingSms", "Unable to journal incoming SMS: ${error.javaClass.simpleName}")
-                // A private DB error need not mean the system SMS provider is unavailable.
-                // Keep this exceptional broadcast alive until that persistence attempt returns.
-                MessageIo.smsDeliveryExecutor.execute {
-                    try {
-                        check(SmsAccess.isDefaultSmsApp(app))
-                        val saved = SmsRepository.persistIncoming(app, message)
-                        if (!saved.read) {
-                            try {
-                                Notifications.showSms(app, message.address, message.body,
-                                    message.subscriptionId, saved.threadId)
-                            } catch (notificationError: Exception) {
-                                Log.w("IncomingSms", "SMS saved; notification unavailable: ${notificationError.javaClass.simpleName}")
-                            }
-                        }
-                    } catch (saveError: Exception) {
-                        Log.e("IncomingSms", "Both SMS storage paths failed: ${saveError.javaClass.simpleName}")
+                false
+            }
+            if (journaled) {
+                IncomingSmsRecovery.schedule(app)
+                completion.finishByDeadline()
+            }
+            MessageIo.smsDeliveryExecutor.execute {
+                try {
+                    if (journaled) IncomingSmsRecovery.deliverPending(app, message.key)
+                    else IncomingSmsRecovery.deliverWithoutJournal(app, message)
+                } catch (error: Exception) {
+                    if (journaled) {
+                        Log.w("IncomingSms", "SMS remains journaled: ${error.javaClass.simpleName}")
+                        IncomingSmsRecovery.schedule(app)
+                    } else {
+                        Log.e("IncomingSms", "Both SMS storage paths failed: ${error.javaClass.simpleName}")
                         try {
                             MessageNotifications.show(app, "", "Unable to save message. Check permissions and storage.", 9023)
-                        } catch (_: Exception) { }
-                    } finally {
-                        pending.finish()
+                        } catch (alertError: Exception) {
+                            Log.w("IncomingSms", "Storage alert unavailable: ${alertError.javaClass.simpleName}")
+                        }
                     }
+                } finally {
+                    completion.finish()
                 }
-                fallbackStarted = true
-            } finally {
-                // Never finish SMS_DELIVER on a timer before the journal commits. Normal
-                // receiver work is local persistence only; a provider stall belongs to the job.
-                if (!fallbackStarted) pending.finish()
             }
         }
     }
@@ -67,12 +68,18 @@ internal fun decodeIncomingSms(context: Context, intent: Intent): IncomingSms? =
     val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent)
     if (parts.isNullOrEmpty()) null else {
         val subscription = SimSubscriptions.incomingId(context, intent)
-        val first = parts.first()
+        val first = parts[0]
+        val pdus = ArrayList<ByteArray>(parts.size)
+        val body = StringBuilder()
+        for (part in parts) {
+            pdus.add(requireNotNull(part.pdu))
+            body.append(part.messageBody.orEmpty())
+        }
         IncomingSms(
-            IncomingSms.key(parts.map { requireNotNull(it.pdu) }, intent.getStringExtra("format"),
+            IncomingSms.key(pdus, intent.getStringExtra("format"),
                 subscription, SimSubscriptions.incomingSlot(intent)),
             first.originatingAddress ?: "Unknown number",
-            parts.joinToString("") { it.messageBody.orEmpty() },
+            body.toString(),
             receivedTimes.updateAndGet { maxOf(System.currentTimeMillis(), it + 1) },
             first.timestampMillis, subscription,
             first.serviceCenterAddress, first.protocolIdentifier, first.isReplyPathPresent,
@@ -83,21 +90,32 @@ internal fun decodeIncomingSms(context: Context, intent: Intent): IncomingSms? =
     null
 }
 
-/** Only for notification-only SMS_RECEIVED; it never acknowledges the durable SMS_DELIVER handoff. */
-internal class SmsBroadcastCompletion(private val pending: BroadcastReceiver.PendingResult) {
+internal class SmsBroadcastCompletion(
+    receivedAt: Long = SystemClock.uptimeMillis(),
+    processStartedAt: Long = Process.getStartUptimeMillis(),
+    private val onFinish: () -> Unit,
+) {
+    constructor(pending: BroadcastReceiver.PendingResult) : this(onFinish = pending::finish)
+
     private val finished = AtomicBoolean(false)
     private val handler = Handler(Looper.getMainLooper())
+    // Android starts the broadcast clock before forking a cold process. A newly
+    // started process has already spent part of the foreground broadcast budget.
+    private val deadline = if (receivedAt - processStartedAt in 0L..10_000L) {
+        processStartedAt + 8_000
+    } else receivedAt + 8_000
     private val timeout = Runnable {
         Log.w("IncomingSms", "SMS broadcast handoff exceeded its time budget")
         finish()
     }
 
-    init { handler.postDelayed(timeout, 8_000) }
+    // For SMS_DELIVER, arm only after committing the journal and requesting recovery.
+    fun finishByDeadline() { handler.postAtTime(timeout, deadline) }
 
     fun finish() {
         if (finished.compareAndSet(false, true)) {
             handler.removeCallbacks(timeout)
-            pending.finish()
+            onFinish()
         }
     }
 }

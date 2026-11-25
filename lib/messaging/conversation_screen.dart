@@ -799,7 +799,7 @@ class _ConversationScreenState extends State<ConversationScreen>
                   children: [
                     if (_loading)
                       const Center(child: AuroraLoading())
-                    else if (_messages.isEmpty)
+                    else if (_messages.isEmpty && _error == null)
                       Center(
                         child: AuroraEmpty(
                           title: tr("Start with a hello"),
@@ -808,7 +808,7 @@ class _ConversationScreenState extends State<ConversationScreen>
                           size: 108,
                         ),
                       )
-                    else
+                    else if (_messages.isNotEmpty)
                       ListView.builder(
                         controller: _scroll,
                         reverse: true,

@@ -39,7 +39,7 @@ class AppSettings extends ChangeNotifier {
   bool deliveryReports = true;
   bool notifications = true;
   bool showPreview = true;
-  bool recycleReadCodes = true;
+  bool recycleReadCodes = false;
   String signature = '';
   int trashRetentionDays = 30;
   bool sendDelay = false;
@@ -134,7 +134,7 @@ class AppSettings extends ChangeNotifier {
     deliveryReports = values['delivery'] != 'false';
     notifications = values['notifications'] != 'false';
     showPreview = values['preview'] != 'false';
-    recycleReadCodes = values['recycleReadCodes'] != 'false';
+    recycleReadCodes = values['recycleReadCodes'] == 'true';
     signature = values['signature'] ?? '';
     trashRetentionDays = int.tryParse(values['trashDays'] ?? '') ?? 30;
     sendDelay = values['sendDelay'] == 'true';

@@ -51,6 +51,30 @@ class _RefreshRepository extends FixtureMessageRepository {
 }
 
 void main() {
+  testWidgets('An unavailable inbox keeps the last successful result', (
+    tester,
+  ) async {
+    final repository = _RefreshRepository();
+    final hub = MessageHub(repository)..start();
+    await tester.pump();
+    final previous = hub.threads.toList();
+    expect(previous, isNotEmpty);
+
+    final gate = Completer<void>();
+    repository.readGate = gate;
+    final refresh = hub.refresh();
+    await tester.pump();
+    gate.completeError(StateError('SMS inbox unavailable'));
+    await refresh;
+    expect(hub.error, isNotNull);
+    expect(hub.threads, orderedEquals(previous));
+
+    await hub.refresh();
+    expect(hub.error, isNull);
+    hub.dispose();
+    await repository.events.close();
+  });
+
   testWidgets('Filtering and typing reuse the loaded conversation snapshot', (
     tester,
   ) async {

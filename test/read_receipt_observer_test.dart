@@ -1,8 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:qingniao/app/app_settings.dart';
 import 'package:qingniao/messaging/read_receipt_observer.dart';
 
+import 'support/fixture_message_repository.dart';
+
 void main() {
+  test('code recycling requires opt-in and respects a saved choice', () async {
+    final repository = FixtureMessageRepository();
+    final initial = await AppSettings.load(repository);
+    expect(initial.recycleReadCodes, isFalse);
+    initial.setRecycleReadCodes(true);
+    final enabled = await AppSettings.load(repository);
+    expect(enabled.recycleReadCodes, isTrue);
+    enabled.setRecycleReadCodes(false);
+    final disabled = await AppSettings.load(repository);
+    expect(disabled.recycleReadCodes, isFalse);
+    for (final settings in [initial, enabled, disabled]) {
+      settings.dispose();
+    }
+  });
+
   for (final enabled in [true, false]) {
     testWidgets('visible code acknowledgement enabled=$enabled', (
       tester,

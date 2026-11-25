@@ -15,6 +15,7 @@ class SmsReceivedReceiver : BroadcastReceiver() {
         if (message.body.isEmpty()) return
         val app = context.applicationContext
         val completion = SmsBroadcastCompletion(goAsync())
+        completion.finishByDeadline()
         try {
             MessageIo.notificationExecutor.execute {
                 try {

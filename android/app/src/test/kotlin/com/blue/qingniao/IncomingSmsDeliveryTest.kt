@@ -145,6 +145,8 @@ class IncomingSmsDeliveryTest {
     @Test fun receiptKeyIncludesAllPartsTheirBoundariesFormatAndSim() {
         val first = listOf(byteArrayOf(1, 2), byteArrayOf(3))
         val key = IncomingSms.key(first, "3gpp", 1)
+        // Receipts already stored by previous versions must still suppress replays.
+        assertEquals("6776e291771daf1b57072d66f67f9d629a1279ddf7c78fa916a322a49a51bc77", key)
         assertEquals(key, IncomingSms.key(first.map { it.copyOf() }, "3gpp", 1))
         assertNotEquals(key, IncomingSms.key(first, "3gpp", 2))
         assertNotEquals(key, IncomingSms.key(first, "3gpp2", 1))

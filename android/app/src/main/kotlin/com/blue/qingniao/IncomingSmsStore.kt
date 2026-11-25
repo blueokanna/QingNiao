@@ -7,7 +7,9 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /** Private, backup-excluded journal. Pending message bodies are never evicted on retry failure. */
-internal class IncomingSmsStore(context: Context) : SQLiteOpenHelper(context, "incoming_sms.db", null, 2) {
+internal class IncomingSmsStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, 2) {
+    companion object { const val DATABASE_NAME = "incoming_sms.db" }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""
             CREATE TABLE incoming_sms (
@@ -57,9 +59,15 @@ internal class IncomingSmsStore(context: Context) : SQLiteOpenHelper(context, "i
         }
     }
 
+    private val pendingRows = "SELECT receipt_key,address,body,received_at,sent_at,sub_id,service_center,protocol,reply_path " +
+        "FROM incoming_sms WHERE completed_at IS NULL"
+
+    fun pending(key: String): IncomingSms? = readableDatabase.rawQuery(
+        "$pendingRows AND receipt_key=?", arrayOf(key),
+    ).use { cursor -> if (cursor.moveToFirst()) cursor.message() else null }
+
     fun pending(limit: Int): List<IncomingSms> = readableDatabase.rawQuery(
-        "SELECT receipt_key,address,body,received_at,sent_at,sub_id,service_center,protocol,reply_path " +
-            "FROM incoming_sms WHERE completed_at IS NULL ORDER BY attempted_at,received_at LIMIT ?",
+        "$pendingRows ORDER BY attempted_at,received_at LIMIT ?",
         arrayOf(limit.toString()),
     ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.message()) } }
 

@@ -10,7 +10,7 @@ internal data class MessageNotificationIdentity(val id: Int, val tag: String) {
         fun of(address: String, subscriptionId: Int): MessageNotificationIdentity {
             val source = "$subscriptionId:$address"
             val digest = MessageDigest.getInstance("SHA-256").digest(source.toByteArray(Charsets.UTF_8))
-            val tag = "incoming." + digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val tag = "incoming." + digest.toLowerHex()
             val id = source.hashCode().let { if (it == 4100) it + 1 else it }
             return MessageNotificationIdentity(id, tag)
         }

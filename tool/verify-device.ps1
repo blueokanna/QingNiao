@@ -56,8 +56,15 @@ if ($path -match "package:") {
     exit 1
 }
 
-$holders = (Invoke-Adb @("shell", "cmd", "role", "get-role-holders", "android.app.role.SMS") | Out-String)
-if ($holders -match [regex]::Escape($Package)) {
+$userId = (Invoke-Adb @("shell", "am", "get-current-user") | Out-String).Trim()
+$roleState = (Invoke-Adb @("shell", "dumpsys", "role") | Out-String)
+$userState = [regex]::Split($roleState, '(?m)(?=^\s*user_id=\d+\s*$)') |
+    Where-Object { $_ -match "(?m)^\s*user_id=$([regex]::Escape($userId))\s*$" } | Select-Object -First 1
+$smsRole = [regex]::Match([string]$userState, '(?m)^\s*name=android\.app\.role\.SMS\s*$(?<state>[^}]*)')
+$holders = [regex]::Match($smsRole.Groups['state'].Value, '(?m)^\s*holders=(.+)$').Groups[1].Value.Trim()
+if (-not $smsRole.Success) {
+    Write-Result "WARN" "unable to inspect the SMS role for Android user $userId"
+} elseif ($Package -in ($holders -split '[,\s]+')) {
     Write-Result "PASS" "default SMS role held"
 } else {
     Write-Result "FAIL" "default SMS role NOT held (holders: $($holders.Trim()))"
@@ -75,7 +82,9 @@ if ($legacy -eq $Package) {
 }
 
 $dump = (Invoke-Adb @("shell", "dumpsys", "package", $Package) | Out-String)
-foreach ($permission in @("READ_SMS", "SEND_SMS", "RECEIVE_SMS", "RECEIVE_MMS", "POST_NOTIFICATIONS")) {
+$requiredPermissions = @("READ_SMS", "SEND_SMS", "RECEIVE_SMS", "RECEIVE_MMS")
+if ([int]$sdk -ge 33) { $requiredPermissions += "POST_NOTIFICATIONS" }
+foreach ($permission in $requiredPermissions) {
     if ($dump -match "$permission\s*:\s*granted=true") {
         Write-Result "PASS" "permission $permission"
     } else {
@@ -86,6 +95,11 @@ if ($dump -match "POST_PROMOTED_NOTIFICATIONS") {
     Write-Result "PASS" "declares POST_PROMOTED_NOTIFICATIONS"
 } else {
     Write-Result "WARN" "POST_PROMOTED_NOTIFICATIONS not declared (no fluid cloud)"
+}
+
+$userFlags = [regex]::Match($dump, "(?m)^\s*User $([regex]::Escape($userId)):\s*([^\r\n]+)").Groups[1].Value
+if ($userFlags -match '\bstopped=true\b') {
+    Write-Result "WARN" "Android has stopped this package; open Qingniao before testing background delivery"
 }
 
 $airplane = (Invoke-Adb @("shell", "settings", "get", "global", "airplane_mode_on") | Out-String).Trim()
@@ -101,22 +115,29 @@ if ($airplane -eq "1") {
     }
 }
 
-$notifications = (Invoke-Adb @("shell", "dumpsys", "notification", "--noredact") | Out-String)
-if ($notifications -match "pkg=$([regex]::Escape($Package))") {
-    Write-Result "PASS" "has posted notifications"
+$notifications = @(Invoke-Adb @("shell", "cmd", "notification", "list") |
+    Where-Object { $_ -match "^$([regex]::Escape($userId))\|$([regex]::Escape($Package))\|" })
+if ($notifications.Count) {
+    Write-Result "PASS" "$($notifications.Count) active Qingniao notification(s)"
+    if ([int]$sdk -ge 36) {
+        $promoted = $notifications | Where-Object { $_ -match '^[\w.|:-]+$' } | Where-Object {
+            $key = $_.Trim()
+            (Invoke-Adb @("shell", "cmd notification get '$key'") | Out-String) -match '\bPROMOTED_ONGOING\b'
+        } | Select-Object -First 1
+        if ($promoted) {
+            Write-Result "PASS" "promoted (fluid cloud) notification present"
+        } else {
+            Write-Result "WARN" "no promoted Qingniao notification active"
+        }
+    }
 } else {
     Write-Result "WARN" "no active Qingniao notifications"
 }
-if ($notifications -match "PROMOTED_ONGOING") {
-    Write-Result "PASS" "promoted (fluid cloud) notification present"
-} else {
-    Write-Result "WARN" "no PROMOTED_ONGOING flag right now"
-}
 
-& adb -s $Serial logcat -c 2>&1 | Out-Null
+$logStart = (Invoke-Adb @("shell", "date", "+%s.000") | Out-String).Trim()
 Invoke-Adb @("shell", "am", "broadcast", "-n", "$Package/.DebugNotifyReceiver", "-a", "$Package.DEBUG_ACCESS") | Out-Null
 Start-Sleep -Seconds 2
-$debugLog = (Invoke-Adb @("logcat", "-d", "-s", "QingniaoDebug") | Out-String)
+$debugLog = (Invoke-Adb @("logcat", "-d", "-T", $logStart, "-s", "QingniaoDebug") | Out-String)
 if ($debugLog -match "access=\{(.*)\}") {
     Write-Result "PASS" "debug self-check: $($Matches[1])"
 } elseif ($debugLog -match "QingniaoDebug") {
@@ -128,8 +149,9 @@ if ($debugLog -match "access=\{(.*)\}") {
 Write-Host ""
 Write-Host "Remaining manual step (real inbound wake):" -ForegroundColor Cyan
 Write-Host "  1. turn off airplane mode, keep cellular on"
-Write-Host "  2. from another phone send an SMS to this SIM"
-Write-Host "  3. expect a notification/fluid cloud capsule within ~1s, even if the app was killed"
+Write-Host "  2. go Home, run 'adb -s $Serial shell am kill $Package', then verify 'adb -s $Serial shell pidof $Package' is empty"
+Write-Host "  3. send one SMS from another phone and check for its notification before opening Qingniao"
+Write-Host "  4. open Qingniao and verify that the inbox contains one copy"
 Write-Host ""
 Write-Host ("Summary: PASS={0} WARN={1} FAIL={2}" -f $script:pass, $script:warn, $script:fail)
 if ($script:fail -gt 0) { exit 1 } else { exit 0 }
