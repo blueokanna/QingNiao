@@ -57,8 +57,10 @@ internal class IncomingSmsDelivery(private val target: Target) {
         fun notificationFailed(error: Exception)
     }
 
-    fun deliver(message: IncomingSms): Boolean {
-        if (!target.isDefaultSmsApp()) return false
+    fun deliver(message: IncomingSms, fromSystemDelivery: Boolean = false): Boolean {
+        // Telephony explicitly delivered the protected broadcast. Let the provider check
+        // write access even if role state is momentarily unavailable or stale.
+        if (!fromSystemDelivery && !target.isDefaultSmsApp()) return false
         val saved = checkNotNull(target.persist(message)) { "SMS provider did not save the message" }
         try {
             if (!saved.read) {

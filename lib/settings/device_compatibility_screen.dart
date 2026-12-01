@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../aurora/aurora_widgets.dart';
 import '../messaging/message_repository.dart';
+import '../messaging/models.dart';
 
 class DeviceCompatibilityScreen extends StatefulWidget {
   const DeviceCompatibilityScreen({super.key, required this.repository});
@@ -19,6 +20,7 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
   Map<dynamic, dynamic>? _access;
   Map<dynamic, dynamic>? _capabilities;
   bool _testing = false;
+  bool _requestingAccess = false;
   bool _loading = true;
   String? _error;
   int _request = 0;
@@ -85,6 +87,18 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
     }
   }
 
+  Future<void> _requestAccess() async {
+    setState(() => _requestingAccess = true);
+    try {
+      await widget.repository.requestAccess();
+      if (mounted) await _refresh();
+    } catch (error) {
+      if (mounted) showAuroraSnack(context, messageError(error));
+    } finally {
+      if (mounted) setState(() => _requestingAccess = false);
+    }
+  }
+
   Future<void> _testNotification() async {
     setState(() => _testing = true);
     try {
@@ -135,6 +149,8 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
   Widget build(BuildContext context) {
     final device = _device ?? const {};
     final access = _access ?? const {};
+    final smsAccess = AccessState.fromMap(access);
+    final systemSmsPackage = access['systemSmsPackage'] as String?;
     final manufacturer = (device['manufacturer'] as String? ?? '')
         .toLowerCase();
     final guidance = switch (manufacturer) {
@@ -171,9 +187,44 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
                 '${device['manufacturer']} ${device['model']}',
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
-              Text('Android API ${device['sdk']} · com.blue.qingniao'),
+              Text('Android API ${device['sdk']} · ${device['packageName']}'),
               const SizedBox(height: 16),
-              _status(tr("Default SMS role"), access['defaultApp'] as bool?),
+              _status(
+                tr("Default SMS role"),
+                smsAccess.roleAvailable ? smsAccess.defaultApp : null,
+              ),
+              ListTile(
+                leading: const Icon(Icons.sms_outlined),
+                title: Text(tr('Default messaging app in Android')),
+                subtitle: Text(
+                  systemSmsPackage == null
+                      ? tr('Unavailable')
+                      : systemSmsPackage == device['packageName']
+                      ? tr('Qingniao')
+                      : systemSmsPackage,
+                ),
+              ),
+              _status(
+                tr('SMS components registered with Android'),
+                device['smsComponentsReady'] as bool?,
+              ),
+              if (!smsAccess.ready)
+                FilledButton.tonal(
+                  onPressed: _loading || _requestingAccess
+                      ? null
+                      : _requestAccess,
+                  child: Text(
+                    smsAccess.defaultApp
+                        ? tr('SMS access needs attention')
+                        : tr('Set as default SMS app'),
+                  ),
+                ),
+              TextButton(
+                onPressed: _requestingAccess
+                    ? null
+                    : () => _open('defaultAppsSettings'),
+                child: Text(tr('Open system default apps')),
+              ),
               if (['oneplus', 'oppo', 'realme'].contains(manufacturer))
                 Padding(
                   padding: const EdgeInsets.symmetric(

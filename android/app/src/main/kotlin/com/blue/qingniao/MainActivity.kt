@@ -8,6 +8,7 @@ import android.database.ContentObserver
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.provider.Telephony
 import android.telephony.SubscriptionManager
 import io.flutter.embedding.android.FlutterActivity
@@ -97,7 +98,7 @@ class MainActivity : FlutterActivity() {
         "readPhoneNumbers" to SmsAccess.granted(this, Manifest.permission.READ_PHONE_NUMBERS),
         "notifications" to getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled(),
         "roleAvailable" to SmsAccess.roleAvailable(this),
-        "systemSmsPackage" to Telephony.Sms.getDefaultSmsPackage(this)
+        "systemSmsPackage" to SmsAccess.systemDefaultPackage(this)
     )
     private fun requireAccess() {
         val state = access()
@@ -150,17 +151,21 @@ class MainActivity : FlutterActivity() {
             "requestAccess" -> {
                 if (pendingAccess != null) { result.error("busy", "A permission request is already in progress", null); return }
                 pendingAccess = result
-                val roles = getSystemService(RoleManager::class.java)
                 try {
-                    if (!roles.isRoleAvailable(RoleManager.ROLE_SMS)) {
-                        pendingAccess = null
-                        result.error("role_unavailable", "The system SMS role is unavailable", null)
-                    } else if (!roles.isRoleHeld(RoleManager.ROLE_SMS)) {
-                        startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_SMS), 71)
-                    } else requestMessagePermissions()
+                    if (SmsAccess.isDefaultSmsApp(this)) requestMessagePermissions()
+                    else if (!launchSmsRoleRequest()) openDefaultApps(71)
                 } catch (_: Exception) {
                     pendingAccess = null
                     result.error("role_unavailable", "Unable to open the system SMS role request", null)
+                }
+                return
+            }
+            "defaultAppsSettings" -> {
+                try {
+                    openDefaultApps()
+                    result.success(null)
+                } catch (_: Exception) {
+                    result.error("unavailable", "This settings page is unavailable", null)
                 }
                 return
             }
@@ -210,11 +215,31 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+    private fun launchSmsRoleRequest(): Boolean = runCatching {
+        val roles = getSystemService(RoleManager::class.java)
+        if (roles?.isRoleAvailable(RoleManager.ROLE_SMS) != true) return@runCatching false
+        startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_SMS), 71)
+        true
+    }.getOrDefault(false)
+
+    private fun openDefaultApps(requestCode: Int? = null) {
+        val settings = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+        if (requestCode == null) startActivity(settings) else startActivityForResult(settings, requestCode)
+    }
+
+    private fun finishAccessRequest() {
+        val result = pendingAccess
+        pendingAccess = null
+        result?.success(access())
+        updateMessageObserver()
+        IncomingSmsRecovery.restore(applicationContext)
+    }
+
     private fun requestMessagePermissions() {
         val permissions = mutableListOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS, Manifest.permission.RECEIVE_MMS, Manifest.permission.RECEIVE_WAP_PUSH, Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_PHONE_NUMBERS, Manifest.permission.READ_CONTACTS)
         if (android.os.Build.VERSION.SDK_INT >= 33) permissions.add(Manifest.permission.POST_NOTIFICATIONS)
         val missing = permissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }.toTypedArray()
-        if (missing.isEmpty()) { pendingAccess?.success(access()); pendingAccess = null }
+        if (missing.isEmpty()) finishAccessRequest()
         else requestPermissions(missing, 72)
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -244,20 +269,13 @@ class MainActivity : FlutterActivity() {
             return
         }
         if (requestCode == 71) {
-
-
             if (SmsAccess.isDefaultSmsApp(this)) requestMessagePermissions()
-            else { pendingAccess?.success(access()); pendingAccess = null }
+            else finishAccessRequest()
         }
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 72) {
-            pendingAccess?.success(access())
-            pendingAccess = null
-            updateMessageObserver()
-            IncomingSmsRecovery.restore(applicationContext)
-        }
+        if (requestCode == 72) finishAccessRequest()
     }
     override fun onResume() {
         super.onResume()

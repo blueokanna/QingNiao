@@ -9,16 +9,13 @@ import org.json.JSONObject
 class QingniaoApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        if (getSharedPreferences("network_push", MODE_PRIVATE).getBoolean("enabled", false)) {
-            FirebaseConfiguration.initialize(this)
-        }
         // A cold SMS broadcast has a system deadline. Never open an empty journal
         // ahead of intake; the first broadcast creates it when it enqueues the SMS.
         if (getDatabasePath(IncomingSmsStore.DATABASE_NAME).exists()) IncomingSmsRecovery.restore(this)
     }
 }
 
-/** Configure the default Firebase app before a foreground or background service starts. */
+/** Configure the default Firebase app when network push is used. */
 object FirebaseConfiguration {
     private fun prefs(context: Context) = context.getSharedPreferences("firebase_project", Context.MODE_PRIVATE)
     private fun saved(context: Context): FirebaseProject? {

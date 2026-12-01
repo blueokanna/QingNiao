@@ -101,6 +101,23 @@ class IncomingSmsDeliveryTest {
         assertEquals(1, target.provider.size)
     }
 
+    @Test fun directedBroadcastAttemptsProviderWriteEvenWhenRoleStateIsStale() {
+        val target = Target().apply { default = false }
+        val sms = message()
+        assertTrue(IncomingSmsDelivery(target).deliver(sms, fromSystemDelivery = true))
+        assertEquals(listOf("persist", "notify", "complete"), target.steps)
+        assertEquals(setOf(sms.key), target.completed)
+    }
+
+    @Test fun directedBroadcastRetainsJournalWhenProviderRejectsAccess() {
+        val target = Target().apply { default = false; providerFailure = true }
+        assertThrows(SecurityException::class.java) {
+            IncomingSmsDelivery(target).deliver(message(), fromSystemDelivery = true)
+        }
+        assertEquals(listOf("persist"), target.steps)
+        assertTrue(target.completed.isEmpty())
+    }
+
     @Test fun replayAfterProviderCommitUsesOriginalReceiptAndDoesNotInsertAgain() {
         val target = Target().apply { crashBeforeCompletion = true }
         val sms = message()

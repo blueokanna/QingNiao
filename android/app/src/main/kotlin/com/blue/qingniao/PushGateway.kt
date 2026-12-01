@@ -156,6 +156,13 @@ object PushGateway {
 }
 
 class NetworkPushService : FirebaseMessagingService() {
+    override fun onCreate() {
+        super.onCreate()
+        if (getSharedPreferences("network_push", MODE_PRIVATE).getBoolean("enabled", false)) {
+            FirebaseConfiguration.initialize(this)
+        }
+    }
+
     override fun onMessageReceived(message: RemoteMessage) { PushGateway.receive(this, message) }
     override fun onRegistered(installationId: String) {
         Handler(Looper.getMainLooper()).post { PushGateway.onSignal?.invoke() }

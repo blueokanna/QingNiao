@@ -59,6 +59,8 @@ class AppearanceBridge(private val activity: Activity) {
                     "manufacturer" to Build.MANUFACTURER,
                     "model" to Build.MODEL,
                     "sdk" to Build.VERSION.SDK_INT,
+                    "packageName" to activity.packageName,
+                    "smsComponentsReady" to SmsAccess.hasRequiredComponents(activity),
                     "notificationsEnabled" to activity.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
                     "batteryRestricted" to activity.getSystemService(android.app.ActivityManager::class.java).isBackgroundRestricted,
                     "batteryOptimizationExcluded" to power.isIgnoringBatteryOptimizations(activity.packageName),

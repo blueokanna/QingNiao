@@ -8,15 +8,15 @@
 | --- | --- |
 | PR、推送 `main` / `master`，或手动运行且 `production=false`、`release_tag` 留空 | Debug 验证产物；不生成 `update.json`，不创建 Release |
 | 手动运行，`production=true`、`release_tag` 留空 | 生产签名 universal APK 与 `update.json`，仅上传 Actions artifact |
-| 手动运行，`production=true`、`release_tag=v0.1.2` | 检出已有标签、核验版本并创建 Release 草稿 |
+| 手动运行，`production=true`、`release_tag=v0.1.3` | 检出已有标签、核验版本并创建 Release 草稿 |
 | `release_tag` 非空但 `production=false` | 立即失败，不能用 Debug APK 创建 Release |
 | 推送 Git 标签 | 不触发发布；需要维护者手动运行工作流 |
 
-当前源码版本为 **`0.1.2+4009`**，Android 清单使用 `versionName=0.1.2` 和 `versionCode=4009`，对应标签 **`v0.1.2`**。工作流只接受形如 `v<major>.<minor>.<patch>` 的稳定版标签，从该标签的 `pubspec.yaml` 读取版本名和 build number，构建后再与 APK 清单逐项核对。
+当前源码版本为 **`0.1.3+4010`**，Android 清单使用 `versionName=0.1.3` 和 `versionCode=4010`，对应标签 **`v0.1.3`**。工作流只接受形如 `v<major>.<minor>.<patch>` 的稳定版标签，从该标签的 `pubspec.yaml` 读取版本名和 build number，构建后再与 APK 清单逐项核对。
 
-旧版按 ABI 分包曾使用架构偏移，已核对的 arm64 设备上 0.1.1 的实际 `versionCode` 为 2008，历史 x86_64 APK 的版本代码进入了 4000 段。0.1.2 的统一包使用 4009。后续发布需要高于所有已分发 APK 的实际版本代码；若只发布统一包，下一版可用 **`0.1.3+4010` → `v0.1.3`**。发布器与更新器接受 **`1..2100000000`**，Android 侧以 `longVersionCode` 读取已安装版本。
+旧版按 ABI 分包曾使用架构偏移，已核对的 arm64 设备上 0.1.1 的实际 `versionCode` 为 2008，历史 x86_64 APK 的版本代码进入了 4000 段。0.1.2 的统一包使用 4009，0.1.3 使用 4010。后续发布需要高于所有已分发 APK 的实际版本代码。发布器与更新器接受 **`1..2100000000`**，Android 侧以 `longVersionCode` 读取已安装版本。
 
-已有标签固定其源码；工作区未提交改动及之后的提交不会被旧标签包含。工作流从运行该工作流的提交（`github.workflow_sha`）单独检出 `tool` 目录作发布验证，所以旧标签也能使用新校验，但应用仍严格由标签源码构建。若旧版 APK 不含在线更新器，用户需先手动安装同签名的 0.1.2。创建 `v0.1.2` 前应提交本次完整改动，不应移动已发布标签。
+已有标签固定其源码；工作区未提交改动及之后的提交不会被旧标签包含。工作流从运行该工作流的提交（`github.workflow_sha`）单独检出 `tool` 目录作发布验证，所以旧标签也能使用新校验，但应用仍严格由标签源码构建。若旧版 APK 不含在线更新器，用户需先手动安装同签名的正式 APK。创建每版标签前应提交该版完整改动，不应移动已发布标签。
 
 ## GitHub Actions secrets
 
@@ -46,8 +46,8 @@
 | 字段 | 类型 / 值 |
 | --- | --- |
 | `schemaVersion` | 整数 `1` |
-| `versionName` | `pubspec.yaml` 的 `+` 前部分，当前为 `"0.1.2"` |
-| `versionCode` | JSON 正整数，当前支持 `1..2100000000`，与最终 APK 的 `longVersionCode` 一致，当前为 `4009` |
+| `versionName` | `pubspec.yaml` 的 `+` 前部分，当前为 `"0.1.3"` |
+| `versionCode` | JSON 正整数，当前支持 `1..2100000000`，与最终 APK 的 `longVersionCode` 一致，当前为 `4010` |
 | `apkName` | 固定 `"qingniao-release.apk"` |
 | `sha256` | 实际附件完整字节的 SHA-256，64 位小写十六进制 |
 | `size` | 实际附件大小，正整数字节数，不超过更新器的 256 MiB 下载上限 |
@@ -67,7 +67,7 @@ GitHub 不可达、限流或正式 Release 缺少有效附件时会显示检查�
 ## 从草稿启用在线更新
 
 1. 先将本工作流和发布工具提交到要运行的维护分支。确认目标标签已存在于远端且源码是预期版本；工作流不创建或推送标签。
-2. 在 Actions 的 **Android delivery → Run workflow** 选择维护分支，填写已有 `release_tag`（当前为 `v0.1.2`），勾选 `production`。
+2. 在 Actions 的 **Android delivery → Run workflow** 选择维护分支，填写已有 `release_tag`（当前为 `v0.1.3`），勾选 `production`。
 3. 工作流通过后，在 Releases 打开生成的草稿。核对两个必需附件、版本、源提交、生产证书指纹和散列；补充变更说明，并在目标设备验证安装、升级和主要功能。
 4. 维护者确认后，将草稿发布为**非 prerelease 的正式 Release**，并设为 **Latest**。只有完成这一步才对在线更新可见。
 5. 检查 [GitHub latest API](https://api.github.com/repos/blueokanna/qingniao/releases/latest) 返回该 Release，`draft=false`、`prerelease=false` 且 `assets` 包含上述两个附件。
@@ -82,14 +82,14 @@ GitHub 不可达、限流或正式 Release 缺少有效附件时会显示检查�
 
 ```powershell
 python -m unittest discover -s tool/tests -p 'test_release_metadata.py' -v
-python tool/generate_release_metadata.py version --pubspec pubspec.yaml --tag v0.1.2
+python tool/generate_release_metadata.py version --pubspec pubspec.yaml --tag v0.1.3
 ```
 
 对已有正式 universal APK，可先复制为 `build/delivery/qingniao-release.apk`，设置真实 `QINGNIAO_SIGNING_CERT_SHA256`，再检查并生成元数据（路径按本机 SDK 调整）：
 
 ```powershell
 python tool/generate_release_metadata.py create `
-  --pubspec pubspec.yaml --tag v0.1.2 `
+  --pubspec pubspec.yaml --tag v0.1.3 `
   --apk build/delivery/qingniao-release.apk `
   --apkanalyzer "$env:ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer.bat" `
   --apksigner "$env:ANDROID_HOME/build-tools/36.0.0/apksigner.bat" `

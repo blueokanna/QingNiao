@@ -7,6 +7,8 @@ manifest = ET.parse(Path(__file__).resolve().parent.parent / 'android/app/src/ma
 app = manifest.find('application')
 assert app is not None
 assert app.get(ANDROID + 'label') == '@string/app_name'
+assert any(action.get(ANDROID + 'name') == 'android.provider.Telephony.SMS_DELIVER'
+           for action in manifest.findall('queries/intent/action'))
 requirements = [
     ('activity', '.MainActivity', 'android.intent.action.SENDTO', None, {'sms', 'smsto', 'mms', 'mmsto'}),
     ('service', '.RespondViaMessageService', 'android.intent.action.RESPOND_VIA_MESSAGE',
@@ -29,4 +31,16 @@ for tag, name, action, permission, schemes in requirements:
     if name == '.IncomingMmsReceiver':
         assert any(item.get(ANDROID + 'mimeType') == 'application/vnd.wap.mms-message'
                    for node in matching for item in node.findall('data'))
-print('Default SMS role: activity, receivers, service, permissions and schemes passed.')
+
+for name in ('.LauncherBird', '.LauncherLeaf', '.LauncherChat'):
+    alias = next(node for node in app.findall('activity-alias') if node.get(ANDROID + 'name') == name)
+    assert alias.get(ANDROID + 'targetActivity') == '.MainActivity', name
+    assert alias.get(ANDROID + 'exported') == 'true', name
+    assert any(
+        any(item.get(ANDROID + 'name') == 'android.intent.action.MAIN' for item in node.findall('action'))
+        and {'android.intent.category.LAUNCHER', 'android.intent.category.APP_MESSAGING',
+             'android.intent.category.DEFAULT'} <= {item.get(ANDROID + 'name') for item in node.findall('category')}
+        for node in alias.findall('intent-filter')
+    ), name
+
+print('Default SMS role: activity, receivers, service, schemes and messaging launchers passed.')

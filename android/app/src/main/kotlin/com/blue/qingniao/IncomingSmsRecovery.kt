@@ -11,6 +11,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Telephony
 import android.util.Log
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -77,18 +78,18 @@ internal object IncomingSmsRecovery {
         }
     }
 
-    // Both the receiver and the job call these methods on the serial delivery executor.
+    // The protected SMS_DELIVER receiver calls these on the serial delivery executor.
     fun deliverPending(context: Context, key: String) {
         IncomingSmsStore(context).use { store ->
             val message = store.pending(key) ?: return
             store.attempted(key)
-            if (delivery(context, store::complete).deliver(message)) store.pruneReceipts()
+            delivery(context, store::complete).deliver(message, fromSystemDelivery = true)
+            store.pruneReceipts()
         }
     }
 
     fun deliverWithoutJournal(context: Context, message: IncomingSms) {
-        val direct = delivery(context, markComplete = {})
-        check(direct.deliver(message)) { "Default SMS role unavailable" }
+        delivery(context, markComplete = {}).deliver(message, fromSystemDelivery = true)
     }
 
     private fun delivery(context: Context, markComplete: (String) -> Unit) =
@@ -172,13 +173,19 @@ class IncomingSmsRecoveryService : JobService() {
 
 class IncomingSmsRecoveryReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        when (intent.action) {
+        val shouldRecover = when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED,
-            Intent.ACTION_MY_PACKAGE_REPLACED,
-            android.provider.Telephony.Sms.Intents.ACTION_DEFAULT_SMS_PACKAGE_CHANGED -> Unit
+            Intent.ACTION_MY_PACKAGE_REPLACED -> SmsAccess.isDefaultSmsApp(context)
+            Telephony.Sms.Intents.ACTION_DEFAULT_SMS_PACKAGE_CHANGED -> {
+                val key = Telephony.Sms.Intents.EXTRA_IS_DEFAULT_SMS_APP
+                if (intent.hasExtra(key)) intent.getBooleanExtra(key, false)
+                else SmsAccess.isDefaultSmsApp(context)
+            }
             else -> return
         }
         // Only request the persisted job here; there is no receiver-owned asynchronous database work.
-        if (SmsAccess.isDefaultSmsApp(context)) IncomingSmsRecovery.schedule(context)
+        if (shouldRecover && context.getDatabasePath(IncomingSmsStore.DATABASE_NAME).exists()) {
+            IncomingSmsRecovery.schedule(context)
+        }
     }
 }
