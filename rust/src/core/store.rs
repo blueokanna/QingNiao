@@ -480,19 +480,20 @@ mod tests {
         let dir = temp_dir("legacy-settings");
         fs::create_dir_all(&dir).unwrap();
         let legacy = br#"{"theme":"dark","label":"\u9752\u9e1f \ud83d\udc26"}"#;
+        let expected_label = "\u{9752}\u{9e1f} \u{1f426}";
         let legacy_path = dir.join(LEGACY_SETTINGS_FILE);
         fs::write(&legacy_path, legacy).unwrap();
 
         let mut store = Store::new();
         assert!(store.init(dir.to_str().unwrap()));
-        assert_eq!(store.settings_get("label").as_deref(), Some("青鸟 🐦"));
+        assert_eq!(store.settings_get("label").as_deref(), Some(expected_label));
         assert!(store.settings_set("theme", "light"));
         assert_eq!(fs::read(&legacy_path).unwrap(), legacy);
 
         let mut reloaded = Store::new();
         assert!(reloaded.init(dir.to_str().unwrap()));
         assert_eq!(reloaded.settings_get("theme").as_deref(), Some("light"));
-        assert_eq!(reloaded.settings_get("label").as_deref(), Some("青鸟 🐦"));
+        assert_eq!(reloaded.settings_get("label").as_deref(), Some(expected_label));
         assert!(!dir.join("settings.bin.tmp").exists());
         fs::remove_dir_all(dir).unwrap();
     }
