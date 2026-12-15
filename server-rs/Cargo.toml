@@ -1,17 +1,17 @@
 [package]
 name = "qingniao-sync"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license-file = "../LICENSE"
 description = "Bluebird SMS Minimalist End-to-End Encrypted Synchronization Service: Storing Only Encrypted Envelopes"
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "tracing"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "signal"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "signal"] }
 nextjson = "0.1.6"
 mime = "0.3"
-uuid = { version = "1", features = ["v4"] }
-rand = "0.10.3"
+uuid = { version = "1.29.3", features = ["v4"] }
+rand = "0.10.5"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
