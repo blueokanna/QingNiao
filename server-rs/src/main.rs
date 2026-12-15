@@ -1,6 +1,5 @@
-
 use std::{
-    collections::HashMap,
+    collections::BTreeMap,
     net::SocketAddr,
     path::{Path as FsPath, PathBuf},
     sync::{Arc, Mutex},
@@ -8,15 +7,15 @@ use std::{
 };
 
 use axum::{
-    extract::{DefaultBodyLimit, Path, RawQuery, State},
-    http::{HeaderMap, StatusCode},
+    body::Bytes,
+    extract::{DefaultBodyLimit, FromRequest, Path, RawQuery, Request, State},
+    http::{header::CONTENT_TYPE, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
+    Router,
 };
+use nextjson::{json, NsonDeserialize, NsonSerialize, Value};
 use rand::RngExt;
-use serde::{Deserialize, Serialize};
-use serde_json::json;
 use uuid::Uuid;
 
 const MAX_DEVICES: usize = 8;
@@ -24,15 +23,61 @@ const MAX_ENVELOPES: usize = 8192;
 const MAX_ENVELOPE_BYTES: usize = 4096;
 const PAIRING_TTL_SECS: i64 = 600;
 
+struct Json<T>(T);
 
-#[derive(Serialize, Deserialize, Default)]
-struct Store {
-    spaces: HashMap<String, Space>,
-    tokens: HashMap<String, TokenRef>,
-    pairings: HashMap<String, Pairing>,
+impl<S, T> FromRequest<S> for Json<T>
+where
+    S: Send + Sync,
+    T: for<'de> NsonDeserialize<'de>,
+{
+    type Rejection = Response;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let content_type = request
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<mime::Mime>().ok());
+        if !content_type.is_some_and(|kind| {
+            kind.type_() == mime::APPLICATION
+                && (kind.subtype() == mime::JSON || kind.suffix() == Some(mime::JSON))
+        }) {
+            return Err((
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "Expected JSON content type",
+            )
+                .into_response());
+        }
+        let bytes = Bytes::from_request(request, state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        nextjson::from_slice(&bytes).map(Self).map_err(|_| {
+            if nextjson::from_slice::<Value>(&bytes).is_ok() {
+                (StatusCode::UNPROCESSABLE_ENTITY, "Invalid JSON fields").into_response()
+            } else {
+                (StatusCode::BAD_REQUEST, "Malformed JSON").into_response()
+            }
+        })
+    }
 }
 
-#[derive(Serialize, Deserialize)]
+impl<T: NsonSerialize> IntoResponse for Json<T> {
+    fn into_response(self) -> Response {
+        match nextjson::to_vec(&self.0) {
+            Ok(bytes) => ([(CONTENT_TYPE, "application/json")], bytes).into_response(),
+            Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        }
+    }
+}
+
+#[derive(NsonSerialize, NsonDeserialize, Default)]
+struct Store {
+    spaces: BTreeMap<String, Space>,
+    tokens: BTreeMap<String, TokenRef>,
+    pairings: BTreeMap<String, Pairing>,
+}
+
+#[derive(NsonSerialize, NsonDeserialize)]
 struct Space {
     id: String,
     created_at: i64,
@@ -41,7 +86,7 @@ struct Space {
     next_envelope: u64,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(NsonSerialize, NsonDeserialize, Clone)]
 struct Device {
     id: String,
     name: String,
@@ -50,7 +95,7 @@ struct Device {
     last_seen: i64,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(NsonSerialize, NsonDeserialize, Clone)]
 struct Envelope {
     id: u64,
     from: String,
@@ -62,13 +107,13 @@ struct Envelope {
     created_at: i64,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(NsonSerialize, NsonDeserialize, Clone)]
 struct TokenRef {
     space_id: String,
     device_id: String,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(NsonSerialize, NsonDeserialize, Clone)]
 struct Pairing {
     space_id: String,
     expires_at: i64,
@@ -106,7 +151,7 @@ impl IntoResponse for ApiError {
 impl Store {
     fn load(path: &FsPath) -> Self {
         match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+            Ok(bytes) => nextjson::from_slice(&bytes).unwrap_or_else(|error| {
                 eprintln!("Data file is corrupt ({error}); backed up and restarted");
                 let _ = std::fs::rename(path, path.with_extension("bak"));
                 Store::default()
@@ -117,7 +162,7 @@ impl Store {
 
     fn save(&self, path: &FsPath) {
         let temp = path.with_extension("tmp");
-        match serde_json::to_vec(self) {
+        match nextjson::to_vec(self) {
             Ok(bytes) => {
                 if std::fs::write(&temp, bytes).is_ok() {
                     let _ = std::fs::rename(&temp, path);
@@ -132,36 +177,35 @@ impl Store {
     }
 }
 
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(NsonDeserialize)]
+#[njson(rename_all = "camelCase")]
 struct CreateSpaceRequest {
     name: String,
     public_key: String,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(NsonDeserialize)]
+#[njson(rename_all = "camelCase")]
 struct JoinRequest {
     pairing_code: String,
     name: String,
     public_key: String,
 }
 
-#[derive(Deserialize)]
+#[derive(NsonDeserialize)]
 struct PairingRequest {
-    #[serde(default)]
+    #[njson(default)]
     rotate: bool,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(NsonDeserialize)]
+#[njson(rename_all = "camelCase")]
 struct EnvelopeRequest {
     to: Option<String>,
     ephemeral_public_key: String,
     nonce: String,
     ciphertext: String,
-    #[serde(default)]
+    #[njson(default)]
     message_id: String,
 }
 
@@ -183,61 +227,61 @@ fn parse_pull_query(raw: Option<String>) -> (u64, u64) {
     (after, wait)
 }
 
-#[derive(Serialize)]
+#[derive(NsonSerialize)]
 struct DeviceView {
     id: String,
     name: String,
-    #[serde(rename = "publicKey")]
+    #[njson(rename = "publicKey")]
     public_key: String,
     created_at: i64,
     last_seen: i64,
 }
 
-#[derive(Serialize)]
+#[derive(NsonSerialize)]
 struct SpaceView {
-    #[serde(rename = "spaceId")]
+    #[njson(rename = "spaceId")]
     space_id: String,
-    #[serde(rename = "deviceId")]
+    #[njson(rename = "deviceId")]
     device_id: String,
     devices: Vec<DeviceView>,
-    #[serde(rename = "serverTime")]
+    #[njson(rename = "serverTime")]
     server_time: i64,
 }
 
-#[derive(Serialize)]
+#[derive(NsonSerialize)]
 struct AuthView {
-    #[serde(rename = "spaceId")]
+    #[njson(rename = "spaceId")]
     space_id: String,
-    #[serde(rename = "deviceId")]
+    #[njson(rename = "deviceId")]
     device_id: String,
     token: String,
-    #[serde(rename = "pairingCode")]
+    #[njson(rename = "pairingCode")]
     pairing_code: String,
     devices: Vec<DeviceView>,
-    #[serde(rename = "serverTime")]
+    #[njson(rename = "serverTime")]
     server_time: i64,
 }
 
-#[derive(Serialize)]
+#[derive(NsonSerialize)]
 struct EnvelopeView {
     id: u64,
     from: String,
     to: Option<String>,
-    #[serde(rename = "ephemeralPublicKey")]
+    #[njson(rename = "ephemeralPublicKey")]
     ephemeral_public_key: String,
     nonce: String,
     ciphertext: String,
-    #[serde(rename = "messageId")]
+    #[njson(rename = "messageId")]
     message_id: String,
-    #[serde(rename = "createdAt")]
+    #[njson(rename = "createdAt")]
     created_at: i64,
 }
 
-#[derive(Serialize)]
+#[derive(NsonSerialize)]
 struct PullView {
     envelopes: Vec<EnvelopeView>,
     cursor: u64,
-    #[serde(rename = "serverTime")]
+    #[njson(rename = "serverTime")]
     server_time: i64,
 }
 
@@ -331,7 +375,6 @@ fn devices_view(space: &Space) -> Vec<DeviceView> {
         .collect()
 }
 
-
 fn router(state: AppState) -> Router {
     Router::new()
         .route("/v1/health", get(health))
@@ -345,7 +388,7 @@ fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-async fn health(State(state): State<AppState>) -> Json<serde_json::Value> {
+async fn health(State(state): State<AppState>) -> Json<Value> {
     let store = state.store.lock().unwrap();
     let devices: usize = store.spaces.values().map(|space| space.devices.len()).sum();
     let envelopes: usize = store
@@ -506,7 +549,7 @@ async fn pairing_code(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<PairingRequest>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<Value>, ApiError> {
     let auth = authenticate(&state, &headers)?;
     let timestamp = now();
     let mut store = state.store.lock().unwrap();
@@ -535,7 +578,7 @@ async fn push_envelope(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<EnvelopeRequest>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<Value>, ApiError> {
     let auth = authenticate(&state, &headers)?;
     validate_envelope(&body)?;
     let timestamp = now();
@@ -565,7 +608,9 @@ async fn push_envelope(
         space.envelopes.remove(0);
     }
     store.save(&state.data);
-    Ok(Json(json!({ "id": id, "cursor": id, "serverTime": timestamp })))
+    Ok(Json(
+        json!({ "id": id, "cursor": id, "serverTime": timestamp }),
+    ))
 }
 
 fn poll_envelopes(
@@ -640,7 +685,7 @@ async fn revoke_device(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<Value>, ApiError> {
     let auth = authenticate(&state, &headers)?;
     if id == auth.device_id {
         return Err(ApiError::bad("Cannot revoke the current device"));
@@ -657,7 +702,6 @@ async fn revoke_device(
     store.save(&state.data);
     Ok(Json(json!({ "revoked": id, "serverTime": now() })))
 }
-
 
 fn parse_args() -> (SocketAddr, PathBuf) {
     let mut bind = "127.0.0.1:8787".to_string();
@@ -723,7 +767,6 @@ async fn main() {
         eprintln!("Service terminated unexpectedly: {error}");
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -804,6 +847,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn v1_json_accepts_existing_field_names_and_optional_fields() {
+        use axum::body::Body;
+        use axum::http::Request;
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+
+        let state = temp_state();
+        let path = state.data.clone();
+        let app = router(state);
+        let created = app
+            .clone()
+            .oneshot(
+                Request::post("/v1/spaces")
+                    .header(CONTENT_TYPE, "application/vnd.qingniao+json; charset=utf-8")
+                    .body(Body::from(r#"{"name":"Old client","publicKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::OK);
+        assert_eq!(created.headers()[CONTENT_TYPE], "application/json");
+        let bytes = created.into_body().collect().await.unwrap().to_bytes();
+        let auth: Value = nextjson::from_slice(&bytes).unwrap();
+        let token = auth["token"].as_str().unwrap();
+        assert!(auth["spaceId"].as_str().is_some());
+        assert!(auth["pairingCode"].as_str().is_some());
+
+        let pushed = app
+            .clone()
+            .oneshot(
+                Request::post("/v1/envelopes")
+                    .header(CONTENT_TYPE, "application/json")
+                    .header("authorization", format!("Bearer {token}"))
+                    .body(Body::from(
+                        r#"{"ephemeralPublicKey":"AAAA","nonce":"BBBB","ciphertext":"CCCCCCCCCCCCCCCCCCCCCCCC"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(pushed.status(), StatusCode::OK);
+        let loaded = Store::load(&path);
+        let envelope = &loaded.spaces[auth["spaceId"].as_str().unwrap()].envelopes[0];
+        assert_eq!(envelope.to, None);
+        assert!(envelope.message_id.is_empty());
+        std::fs::remove_file(&*path).unwrap();
+
+        for (kind, body, status) in [
+            ("text/plain", "{}", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            ("application/json", "{", StatusCode::BAD_REQUEST),
+            ("application/json", "{}", StatusCode::UNPROCESSABLE_ENTITY),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::post("/v1/spaces")
+                        .header(CONTENT_TYPE, kind)
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status);
+        }
+        let oversized = app
+            .oneshot(
+                Request::post("/v1/spaces")
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(" ".repeat(64 * 1024 + 1)))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[tokio::test]
     async fn health_endpoint_responds() {
         use http_body_util::BodyExt;
         use tower::ServiceExt;
@@ -820,8 +940,8 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(json["ok"], true);
-        assert_eq!(json["protocol"], 1);
+        let json: nextjson::Value = nextjson::from_slice(&bytes).unwrap();
+        assert_eq!(json["ok"].as_bool(), Some(true));
+        assert_eq!(json["protocol"].as_u64(), Some(1));
     }
 }

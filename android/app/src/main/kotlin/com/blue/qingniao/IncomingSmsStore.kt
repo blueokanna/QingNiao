@@ -34,13 +34,14 @@ internal class IncomingSmsStore(context: Context) : SQLiteOpenHelper(context, DA
             "ON incoming_sms(completed_at,attempted_at,received_at)")
     }
 
-    fun enqueue(message: IncomingSms) {
+    /** Returns whether the message needs delivery after the transaction commits. */
+    fun enqueue(message: IncomingSms): Boolean {
         val db = writableDatabase
         db.beginTransaction()
         try {
-            val exists = db.rawQuery("SELECT 1 FROM incoming_sms WHERE receipt_key=?", arrayOf(message.key))
-                .use { it.moveToFirst() }
-            if (!exists) {
+            val pending = db.rawQuery("SELECT completed_at FROM incoming_sms WHERE receipt_key=?", arrayOf(message.key))
+                .use { if (it.moveToFirst()) it.isNull(0) else null }
+            if (pending == null) {
                 db.insertOrThrow("incoming_sms", null, ContentValues().apply {
                     put("receipt_key", message.key)
                     put("address", message.address)
@@ -54,6 +55,7 @@ internal class IncomingSmsStore(context: Context) : SQLiteOpenHelper(context, DA
                 })
             }
             db.setTransactionSuccessful()
+            return pending != false
         } finally {
             db.endTransaction()
         }

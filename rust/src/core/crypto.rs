@@ -15,7 +15,7 @@ use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use rand::rngs::SysRng;
 use rand::TryRng;
-use serde::{Deserialize, Serialize};
+use nextjson::{NsonDeserialize, NsonSerialize};
 use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, Zeroizing};
@@ -213,7 +213,7 @@ fn identity_path(dir: &Path) -> PathBuf {
 pub fn load_or_create(dir: &Path) -> Option<Identity> {
     let path = identity_path(dir);
     if let Ok(data) = fs::read(&path) {
-        match serde_json::from_slice::<IdentityFile>(&data) {
+        match nextjson::from_slice::<IdentityFile>(&data) {
             Ok(file) => {
                 if let Some(mut secret) = decode_base64(&file.secret_key) {
                     if secret.len() == KEY_LEN {
@@ -251,7 +251,7 @@ fn persist(dir: &Path, identity: &Identity) -> bool {
         created_at: now_ms(),
     };
     secret_bytes.zeroize();
-    let data = match serde_json::to_vec(&file) {
+    let data = match nextjson::to_vec(&file) {
         Ok(data) => data,
         Err(_) => return false,
     };
@@ -282,7 +282,7 @@ fn set_private_permissions(path: &Path) {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(NsonSerialize, NsonDeserialize)]
 struct IdentityFile {
     version: u32,
     device_id: String,

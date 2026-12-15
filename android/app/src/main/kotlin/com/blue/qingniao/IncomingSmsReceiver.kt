@@ -13,51 +13,78 @@ import android.os.Process
 import android.os.SystemClock
 import android.provider.Telephony
 import android.util.Log
+import android.util.LruCache
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 class IncomingSmsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.SMS_DELIVER_ACTION) return
-        val app = context.applicationContext
-        val completion = SmsBroadcastCompletion(goAsync())
-        MessageIo.smsIntakeExecutor.execute {
-            val message = decodeIncomingSms(app, intent)
-            if (message == null) {
-                completion.finish()
-                return@execute
-            }
-            val journaled = try {
-                IncomingSmsStore(app).use { it.enqueue(message) }
-                true
-            } catch (error: Exception) {
-                Log.e("IncomingSms", "Unable to journal incoming SMS: ${error.javaClass.simpleName}")
-                false
-            }
-            if (journaled) {
-                IncomingSmsRecovery.schedule(app)
-                completion.finishByDeadline()
-            }
-            MessageIo.smsDeliveryExecutor.execute {
+        IncomingSmsIntake.receive(context.applicationContext, intent, goAsync(), fromSystemDelivery = true)
+    }
+}
+
+internal object IncomingSmsIntake {
+    // Preserve the provider lookup timestamp if the journal is temporarily unavailable
+    // between SMS_DELIVER and SMS_RECEIVED. Access is confined to the intake executor.
+    private val recent = LruCache<String, Long>(64)
+
+    fun receive(app: Context, intent: Intent, pending: BroadcastReceiver.PendingResult, fromSystemDelivery: Boolean) {
+        val completion = SmsBroadcastCompletion(pending)
+        try {
+            MessageIo.smsIntakeExecutor.execute {
+                var handedOff = false
                 try {
-                    if (journaled) IncomingSmsRecovery.deliverPending(app, message.key)
-                    else IncomingSmsRecovery.deliverWithoutJournal(app, message)
-                } catch (error: Exception) {
-                    if (journaled) {
-                        Log.w("IncomingSms", "SMS remains journaled: ${error.javaClass.simpleName}")
-                        IncomingSmsRecovery.schedule(app)
-                    } else {
-                        Log.e("IncomingSms", "Both SMS storage paths failed: ${error.javaClass.simpleName}")
-                        try {
-                            MessageNotifications.show(app, "", "Unable to save message. Check permissions and storage.", 9023)
-                        } catch (alertError: Exception) {
-                            Log.w("IncomingSms", "Storage alert unavailable: ${alertError.javaClass.simpleName}")
-                        }
+                    if (!fromSystemDelivery && !SmsAccess.isDefaultSmsApp(app)) return@execute
+                    val decoded = decodeIncomingSms(app, intent) ?: return@execute
+                    val receivedAt = recent[decoded.key] ?: decoded.receivedAt.also { recent.put(decoded.key, it) }
+                    val message = decoded.copy(receivedAt = receivedAt)
+                    val journaled = try {
+                        if (!IncomingSmsStore(app).use { it.enqueue(message) }) return@execute
+                        true
+                    } catch (error: Exception) {
+                        Log.e("IncomingSms", "Unable to journal incoming SMS: ${error.javaClass.simpleName}")
+                        false
                     }
+                    if (journaled) {
+                        IncomingSmsRecovery.schedule(app)
+                        completion.finishByDeadline()
+                    }
+                    MessageIo.smsDeliveryExecutor.execute {
+                        deliver(app, message, journaled, fromSystemDelivery, completion)
+                    }
+                    handedOff = true
+                } catch (error: Exception) {
+                    Log.e("IncomingSms", "SMS intake failed: ${error.javaClass.simpleName}")
                 } finally {
-                    completion.finish()
+                    if (!handedOff) completion.finish()
                 }
             }
+        } catch (error: Exception) {
+            Log.e("IncomingSms", "SMS intake unavailable: ${error.javaClass.simpleName}")
+            completion.finish()
+        }
+    }
+
+    private fun deliver(app: Context, message: IncomingSms, journaled: Boolean,
+                        fromSystemDelivery: Boolean, completion: SmsBroadcastCompletion) {
+        try {
+            if (journaled) IncomingSmsRecovery.deliverPending(app, message.key, fromSystemDelivery)
+            else IncomingSmsRecovery.deliverWithoutJournal(app, message, fromSystemDelivery)
+        } catch (error: Exception) {
+            if (journaled) {
+                Log.w("IncomingSms", "SMS remains journaled: ${error.javaClass.simpleName}")
+                IncomingSmsRecovery.schedule(app)
+            } else {
+                Log.e("IncomingSms", "Both SMS storage paths failed: ${error.javaClass.simpleName}")
+                try {
+                    MessageNotifications.show(app, "", "Unable to save message. Check permissions and storage.", 9023)
+                } catch (alertError: Exception) {
+                    Log.w("IncomingSms", "Storage alert unavailable: ${alertError.javaClass.simpleName}")
+                }
+            }
+        } finally {
+            completion.finish()
         }
     }
 }

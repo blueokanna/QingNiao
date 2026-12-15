@@ -94,9 +94,13 @@ These are implementation details, not measured power or frame-rate claims. Evalu
 2. Open Qingniao and use its in-app flow to request the system default SMS role. Grant messaging, contacts and notification permissions as needed.
 3. Choose SIM, notification and appearance preferences in settings. Configure networking only if cross-device synchronization is needed.
 
-Some OnePlus / ColorOS versions filter third-party apps from the default SMS selector, leaving the list empty even when Qingniao holds the SMS role. Check the actual role in Settings → Device diagnostics; if it has not been granted, use the in-app system request flow. Do not uninstall or clear data to refresh this list.
+Once Qingniao holds the default SMS role, Android can start its native receiver while the interface is closed or after the system reclaims the process. The receiver saves messages to the system inbox before posting alerts subject to Android notification permissions, channels and app preferences. With the default role held, `SMS_RECEIVED` also uses the same persistence and deduplication path. Reopen Qingniao after a force stop from system settings to resume receiving messages. After a reboot, regular SMS delivery depends on the device completing its first unlock. [SMS delivery and verification](docs/reliability-and-performance.md)
+
+On OnePlus / ColorOS devices, Settings → Device diagnostics shows the default SMS role, Android’s current default SMS app and whether the installed package exposes the required messaging components. The same screen can launch the system role request.
 
 ## Project structure
+
+NextJson handles JSON for device identity, trash and the sync API, preserving existing field names and file formats. RustBinary stores local Rust engine settings. The first settings write after an upgrade carries forward values from `settings.json` into a versioned `settings.bin`. The original JSON remains available for rollback, and later settings writes update the binary file.
 
 | Path | Responsibility |
 | --- | --- |

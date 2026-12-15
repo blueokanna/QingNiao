@@ -15,6 +15,8 @@ requirements = [
      'android.permission.SEND_RESPOND_VIA_MESSAGE', {'sms', 'smsto', 'mms', 'mmsto'}),
     ('receiver', '.IncomingSmsReceiver', 'android.provider.Telephony.SMS_DELIVER',
      'android.permission.BROADCAST_SMS', set()),
+    ('receiver', '.SmsReceivedReceiver', 'android.provider.Telephony.SMS_RECEIVED',
+     'android.permission.BROADCAST_SMS', set()),
     ('receiver', '.IncomingMmsReceiver', 'android.provider.Telephony.WAP_PUSH_DELIVER',
      'android.permission.BROADCAST_WAP_PUSH', set()),
 ]

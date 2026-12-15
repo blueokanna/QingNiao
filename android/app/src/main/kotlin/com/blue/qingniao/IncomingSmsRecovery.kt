@@ -78,18 +78,17 @@ internal object IncomingSmsRecovery {
         }
     }
 
-    // The protected SMS_DELIVER receiver calls these on the serial delivery executor.
-    fun deliverPending(context: Context, key: String) {
+    fun deliverPending(context: Context, key: String, fromSystemDelivery: Boolean) {
         IncomingSmsStore(context).use { store ->
             val message = store.pending(key) ?: return
             store.attempted(key)
-            delivery(context, store::complete).deliver(message, fromSystemDelivery = true)
+            delivery(context, store::complete).deliver(message, fromSystemDelivery)
             store.pruneReceipts()
         }
     }
 
-    fun deliverWithoutJournal(context: Context, message: IncomingSms) {
-        delivery(context, markComplete = {}).deliver(message, fromSystemDelivery = true)
+    fun deliverWithoutJournal(context: Context, message: IncomingSms, fromSystemDelivery: Boolean) {
+        delivery(context, markComplete = {}).deliver(message, fromSystemDelivery)
     }
 
     private fun delivery(context: Context, markComplete: (String) -> Unit) =

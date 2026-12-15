@@ -49,10 +49,10 @@ class IncomingSmsStoreTest {
 
     @Test fun completedReceiptClearsPrivateContentAndSuppressesReplayAfterReopen() {
         val sms = message()
-        store.enqueue(sms)
+        assertTrue(store.enqueue(sms))
         store.complete(sms.key)
         reopen()
-        store.enqueue(sms.copy(receivedAt = 9999))
+        assertFalse(store.enqueue(sms.copy(receivedAt = 9999)))
         assertFalse(store.hasPending())
         assertNull(store.pending(sms.key))
         store.readableDatabase.rawQuery(

@@ -1,8 +1,7 @@
-
 use crate::core::wsp::{
     charset_from_name, decode_text, is_multipart, read_text_bytes, read_text_string,
-    well_known_content_type, well_known_index, write_long_integer, write_text_string, write_uintvar,
-    write_value_length, Cursor, CHARSET_UTF8,
+    well_known_content_type, well_known_index, write_long_integer, write_text_string,
+    write_uintvar, write_value_length, Cursor, CHARSET_UTF8,
 };
 
 pub const MAX_PDU_BYTES: usize = 2 * 1024 * 1024;
@@ -39,7 +38,6 @@ fn read_encoded_string(cursor: &mut Cursor) -> Option<String> {
     };
     let region_end = bounded.unwrap_or(cursor.data.len());
     let mut scan = cursor.pos;
-    // address-present-token
     if scan < region_end && cursor.data[scan] == 0x80 {
         scan += 1;
     }
@@ -603,7 +601,11 @@ mod tests {
         let recipients = vec!["+8613800138000".to_string(), "\u{5f20}\u{4e09}".to_string()];
         let text = "\u{4f60}\u{597d}🌿，\u{8fd9}\u{662f}\u{4e00}\u{6761}\u{5f69}\u{4fe1}。\n\u{7b2c}\u{4e8c}\u{884c}";
         let attachments = vec![
-            attachment("image/jpeg", "photo.jpg", &[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0xD9]),
+            attachment(
+                "image/jpeg",
+                "photo.jpg",
+                &[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0xD9],
+            ),
             attachment("audio/amr", "voice.amr", b"#!AMR\n...."),
         ];
         let pdu = encode(&recipients, text, "\u{6807}\u{9898} subject", &attachments);
@@ -614,12 +616,20 @@ mod tests {
         assert_eq!(decoded.text, text);
         assert!(decoded.date_ms > 1_600_000_000_000);
         assert_eq!(decoded.attachments, attachments);
-        assert_eq!(decoded.sender, "", "insert-address-token \u{8868}\u{793a}\u{672c}\u{673a}");
+        assert_eq!(
+            decoded.sender, "",
+            "insert-address-token \u{8868}\u{793a}\u{672c}\u{673a}"
+        );
     }
 
     #[test]
     fn round_trip_without_attachments() {
-        let pdu = encode(&["10086".into()], "\u{53ea}\u{6709}\u{6587}\u{672c}", "", &[]);
+        let pdu = encode(
+            &["10086".into()],
+            "\u{53ea}\u{6709}\u{6587}\u{672c}",
+            "",
+            &[],
+        );
         let decoded = decode(&pdu).expect("decode");
         assert_eq!(decoded.text, "\u{53ea}\u{6709}\u{6587}\u{672c}");
         assert!(decoded.attachments.is_empty());
@@ -652,7 +662,12 @@ mod tests {
         let mut content_type: Vec<u8> = vec![0x80 | TEXT_PLAIN_INDEX];
         write_parameter_text(&mut content_type, 0x81, "utf-8");
         write_uintvar(&mut pdu, 1);
-        write_part(&mut pdu, &content_type, None, "\u{6765}\u{81ea} 10086".as_bytes());
+        write_part(
+            &mut pdu,
+            &content_type,
+            None,
+            "\u{6765}\u{81ea} 10086".as_bytes(),
+        );
 
         let decoded = decode(&pdu).expect("decode");
         assert_eq!(decoded.sender, "10086");
@@ -661,7 +676,12 @@ mod tests {
 
     #[test]
     fn skips_unknown_headers() {
-        let pdu = encode(&["10086".into()], "\u{672a}\u{77e5}\u{5934}\u{6d4b}\u{8bd5}", "", &[]);
+        let pdu = encode(
+            &["10086".into()],
+            "\u{672a}\u{77e5}\u{5934}\u{6d4b}\u{8bd5}",
+            "",
+            &[],
+        );
         let mut injected: Vec<u8> = vec![0xA5, 0x03, b'x', b'y', b'z'];
         injected.extend_from_slice(&pdu);
         let decoded = decode(&injected).expect("decode");
@@ -671,10 +691,18 @@ mod tests {
 
     #[test]
     fn rejects_truncated_and_invalid_lengths() {
-        let pdu = encode(&["10086".into()], "\u{622a}\u{65ad}\u{6d4b}\u{8bd5}", "\u{4e3b}\u{9898}", &[]);
+        let pdu = encode(
+            &["10086".into()],
+            "\u{622a}\u{65ad}\u{6d4b}\u{8bd5}",
+            "\u{4e3b}\u{9898}",
+            &[],
+        );
         assert!(decode(&pdu[..2]).is_none(), "\u{7f3a}\u{5c11} Content-Type");
         assert!(decode(&pdu[..6]).is_none());
-        assert!(decode(&pdu[..pdu.len() / 2]).is_none(), "\u{6b63}\u{6587}\u{88ab}\u{622a}\u{65ad}");
+        assert!(
+            decode(&pdu[..pdu.len() / 2]).is_none(),
+            "\u{6b63}\u{6587}\u{88ab}\u{622a}\u{65ad}"
+        );
         assert!(decode(&[]).is_none());
 
         let mut broken: Vec<u8> = vec![0x8C, 0x84, 0x84, 0x80 | MULTIPART_MIXED_INDEX];
@@ -706,7 +734,10 @@ mod tests {
         );
         let decoded = decode(&pdu).expect("decode");
         assert_eq!(decoded.text, "\u{5e26} SMIL");
-        assert!(decoded.attachments.is_empty(), "SMIL \u{53ea}\u{7528}\u{4e8e}\u{6392}\u{7248}，\u{88ab}\u{5ffd}\u{7565}");
+        assert!(
+            decoded.attachments.is_empty(),
+            "SMIL \u{53ea}\u{7528}\u{4e8e}\u{6392}\u{7248}，\u{88ab}\u{5ffd}\u{7565}"
+        );
     }
 
     #[test]
@@ -717,7 +748,10 @@ mod tests {
         assert_eq!(address_with_type("13800138000"), "13800138000/TYPE=PLMN");
         assert_eq!(address_with_type("alice@example.com"), "alice@example.com");
         assert_eq!(address_with_type(""), "");
-        assert_eq!(address_with_type("+86 138 0013 8000"), "+86 138 0013 8000/TYPE=PLMN");
+        assert_eq!(
+            address_with_type("+86 138 0013 8000"),
+            "+86 138 0013 8000/TYPE=PLMN"
+        );
     }
 
     #[test]
@@ -735,10 +769,18 @@ mod tests {
         let mut content_type: Vec<u8> = vec![0x80 | TEXT_PLAIN_INDEX];
         write_parameter_text(&mut content_type, 0x81, "utf-8");
         write_uintvar(&mut pdu, 1);
-        write_part(&mut pdu, &content_type, None, "\u{53c2}\u{6570}\u{5757}\u{4e4b}\u{540e}\u{7684}\u{6b63}\u{6587}".as_bytes());
+        write_part(
+            &mut pdu,
+            &content_type,
+            None,
+            "\u{53c2}\u{6570}\u{5757}\u{4e4b}\u{540e}\u{7684}\u{6b63}\u{6587}".as_bytes(),
+        );
 
         let decoded = decode(&pdu).expect("decode");
-        assert_eq!(decoded.text, "\u{53c2}\u{6570}\u{5757}\u{4e4b}\u{540e}\u{7684}\u{6b63}\u{6587}");
+        assert_eq!(
+            decoded.text,
+            "\u{53c2}\u{6570}\u{5757}\u{4e4b}\u{540e}\u{7684}\u{6b63}\u{6587}"
+        );
     }
 
     #[test]
