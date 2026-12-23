@@ -58,14 +58,7 @@ class AuroraBridge(private val activity: Activity) {
                     result.success(null)
                 }
                 "testNotification" -> {
-                    Notifications.showSms(
-                        context,
-                        LocalizedResources.text(context, R.string.notification_test_title),
-                        LocalizedResources.text(context, R.string.notification_test_body),
-                        SubscriptionManager.getDefaultSmsSubscriptionId(),
-                        -1L,
-                    )
-                    result.success(Notifications.canPromote(context))
+                    result.success(Notifications.postTest(context, call.argument<String>("channelId")))
                 }
                 "notificationCapabilities" -> result.success(notificationCapabilities())
                 "batteryUnrestricted" -> result.success(requestBatteryUnrestricted())

@@ -31,6 +31,7 @@ abstract final class AppStrings {
     Locale('ur'),
   ];
   static final Map<String, Map<String, String>> _catalogs = {};
+  static final _placeholder = RegExp(r'\{p(\d+)\}');
   static String language = 'en';
   static const languageNames = {
     'en': 'English',
@@ -76,7 +77,8 @@ abstract final class AppStrings {
 
   static String text(String source, List<Object?> arguments) {
     final template = _catalogs[language]?[source] ?? source;
-    return template.replaceAllMapped(RegExp(r'\{p(\d+)\}'), (match) {
+    if (arguments.isEmpty) return template;
+    return template.replaceAllMapped(_placeholder, (match) {
       final index = int.parse(match[1]!);
       return index < arguments.length ? '${arguments[index] ?? ''}' : match[0]!;
     });

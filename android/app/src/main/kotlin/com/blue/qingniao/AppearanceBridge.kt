@@ -62,12 +62,22 @@ class AppearanceBridge(private val activity: Activity) {
                     "packageName" to activity.packageName,
                     "smsComponentsReady" to SmsAccess.hasRequiredComponents(activity),
                     "notificationsEnabled" to activity.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
+                    "messageAlertsEnabled" to Notifications.userEnabled(activity),
+                    "messageChannels" to Notifications.channelStatus(activity),
                     "batteryRestricted" to activity.getSystemService(android.app.ActivityManager::class.java).isBackgroundRestricted,
                     "batteryOptimizationExcluded" to power.isIgnoringBatteryOptimizations(activity.packageName),
                     "powerSaveMode" to power.isPowerSaveMode
                 ))
             }
             "notificationSettings" -> launch(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName), result)
+            "messageChannelSettings" -> {
+                val channel = call.argument<String>("id")
+                if (Notifications.channelStatus(activity).any { it["id"] == channel }) {
+                    launch(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, channel), result)
+                } else result.error("unavailable", "This notification channel is unavailable", null)
+            }
             "appSettings" -> launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}")), result)
             "batterySettings" -> launch(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS), result)
             else -> return false

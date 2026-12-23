@@ -11,7 +11,7 @@ class QingniaoApplication : Application() {
         super.onCreate()
         // A cold SMS broadcast has a system deadline. Never open an empty journal
         // ahead of intake; the first broadcast creates it when it enqueues the SMS.
-        if (getDatabasePath(IncomingSmsStore.DATABASE_NAME).exists()) IncomingSmsRecovery.restore(this)
+        IncomingSmsRecovery.restore(this)
     }
 }
 

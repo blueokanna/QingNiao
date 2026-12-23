@@ -35,8 +35,26 @@ internal object IncomingSmsIntake {
             MessageIo.smsIntakeExecutor.execute {
                 var handedOff = false
                 try {
-                    if (!fromSystemDelivery && !SmsAccess.isDefaultSmsApp(app)) return@execute
+                    val canPersist = fromSystemDelivery || SmsAccess.isDefaultSmsApp(app)
                     val decoded = decodeIncomingSms(app, intent) ?: return@execute
+                    if (!canPersist) {
+                        if (decoded.body.isEmpty()) return@execute
+                        completion.finishByDeadline()
+                        MessageIo.notificationExecutor.execute {
+                            try {
+                                if (!SmsAccess.isDefaultSmsApp(app)) {
+                                    Notifications.showSms(app, decoded.address, decoded.body, decoded.subscriptionId,
+                                        threadId = -1, allowMessageActions = false)
+                                }
+                            } catch (error: Exception) {
+                                Log.w("IncomingSms", "SMS notification unavailable: ${error.javaClass.simpleName}")
+                            } finally {
+                                completion.finish()
+                            }
+                        }
+                        handedOff = true
+                        return@execute
+                    }
                     val receivedAt = recent[decoded.key] ?: decoded.receivedAt.also { recent.put(decoded.key, it) }
                     val message = decoded.copy(receivedAt = receivedAt)
                     val journaled = try {
@@ -78,7 +96,7 @@ internal object IncomingSmsIntake {
             } else {
                 Log.e("IncomingSms", "Both SMS storage paths failed: ${error.javaClass.simpleName}")
                 try {
-                    MessageNotifications.show(app, "", "Unable to save message. Check permissions and storage.", 9023)
+                    MessageNotifications.show(app, "", LocalizedResources.text(app, R.string.notification_retry), 9023)
                 } catch (alertError: Exception) {
                     Log.w("IncomingSms", "Storage alert unavailable: ${alertError.javaClass.simpleName}")
                 }
@@ -153,7 +171,7 @@ object MessageNotifications {
         if (!preferences.readFlag("notifications", true)) return
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("incoming", LocalizedResources.text(context, R.string.notification_messages), NotificationManager.IMPORTANCE_HIGH))
-        val open = Intent(context, MainActivity::class.java).putExtra("address", address)
+        val open = NotificationEntry.open(context).putExtra("address", address)
         val action = PendingIntent.getActivity(context, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(context, "incoming").setSmallIcon(R.drawable.ic_stat_message)
             .setContentTitle(LocalizedResources.text(context, R.string.app_name))

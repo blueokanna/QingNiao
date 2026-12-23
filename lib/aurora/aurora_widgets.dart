@@ -1,6 +1,5 @@
 import 'package:qingniao/l10n/app_strings.dart';
 
-import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -16,10 +15,11 @@ import 'aurora_motion.dart';
 import 'aurora_shapes.dart';
 import 'aurora_theme.dart';
 
-class AuroraScaffold extends StatefulWidget {
+class AuroraScaffold extends StatelessWidget {
   const AuroraScaffold({
     super.key,
     required this.body,
+    this.appBar,
     this.bottomNavigationBar,
     this.floatingActionButton,
     this.floatingActionButtonLocation,
@@ -29,6 +29,7 @@ class AuroraScaffold extends StatefulWidget {
   });
 
   final Widget body;
+  final PreferredSizeWidget? appBar;
   final Widget? bottomNavigationBar;
   final Widget? floatingActionButton;
   final FloatingActionButtonLocation? floatingActionButtonLocation;
@@ -37,46 +38,20 @@ class AuroraScaffold extends StatefulWidget {
   final bool veil;
 
   @override
-  State<AuroraScaffold> createState() => _AuroraScaffoldState();
-}
-
-class _AuroraScaffoldState extends State<AuroraScaffold> {
-  Timer? _idle;
-
-  bool _onScroll(ScrollNotification notification) {
-    AuroraEngine.instance.setScrolling(true);
-    _idle?.cancel();
-    _idle = Timer(const Duration(milliseconds: 140), () {
-      AuroraEngine.instance.setScrolling(false);
-    });
-    return false;
-  }
-
-  @override
-  void dispose() {
-    _idle?.cancel();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.transparent,
-      resizeToAvoidBottomInset: widget.resizeToAvoidBottomInset,
-      extendBody: widget.extendBody,
-      floatingActionButton: widget.floatingActionButton,
-      floatingActionButtonLocation: widget.floatingActionButtonLocation,
-      bottomNavigationBar: widget.bottomNavigationBar,
+      appBar: appBar,
+      resizeToAvoidBottomInset: resizeToAvoidBottomInset,
+      extendBody: extendBody,
+      floatingActionButton: floatingActionButton,
+      floatingActionButtonLocation: floatingActionButtonLocation,
+      bottomNavigationBar: bottomNavigationBar,
       body: Stack(
         children: [
           if (!AuroraBackdropScope.exists(context))
             const Positioned.fill(child: AuroraBackdrop()),
-          Positioned.fill(
-            child: NotificationListener<ScrollNotification>(
-              onNotification: _onScroll,
-              child: widget.body,
-            ),
-          ),
+          Positioned.fill(child: body),
         ],
       ),
     );

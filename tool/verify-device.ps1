@@ -57,28 +57,14 @@ if ($path -match "package:") {
 }
 
 $userId = (Invoke-Adb @("shell", "am", "get-current-user") | Out-String).Trim()
-$roleState = (Invoke-Adb @("shell", "dumpsys", "role") | Out-String)
-$userState = [regex]::Split($roleState, '(?m)(?=^\s*user_id=\d+\s*$)') |
-    Where-Object { $_ -match "(?m)^\s*user_id=$([regex]::Escape($userId))\s*$" } | Select-Object -First 1
-$smsRole = [regex]::Match([string]$userState, '(?m)^\s*name=android\.app\.role\.SMS\s*$(?<state>[^}]*)')
-$holders = [regex]::Match($smsRole.Groups['state'].Value, '(?m)^\s*holders=(.+)$').Groups[1].Value.Trim()
-if (-not $smsRole.Success) {
+$holders = @(Invoke-Adb @("shell", "cmd", "role", "get-role-holders", "--user", $userId, "android.app.role.SMS") |
+    ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+if ($LASTEXITCODE -ne 0) {
     Write-Result "WARN" "unable to inspect the SMS role for Android user $userId"
-} elseif ($Package -in ($holders -split '[,\s]+')) {
+} elseif ($Package -in $holders) {
     Write-Result "PASS" "default SMS role held"
 } else {
-    Write-Result "FAIL" "default SMS role NOT held (holders: $($holders.Trim()))"
-}
-
-# Some OEM telephony stacks still consult the legacy secure setting; a mismatch
-# makes SmsManager reject sends even though the role is held.
-$legacy = (Invoke-Adb @("shell", "settings", "get", "secure", "sms_default_application") | Out-String).Trim()
-if ($legacy -eq $Package) {
-    Write-Result "PASS" "legacy sms_default_application matches"
-} elseif ([string]::IsNullOrWhiteSpace($legacy) -or $legacy -eq "null") {
-    Write-Result "WARN" "legacy sms_default_application is empty; re-select the default SMS app in system settings if sends fail"
-} else {
-    Write-Result "WARN" "legacy sms_default_application is '$legacy' (expected $Package)"
+    Write-Result "FAIL" "default SMS role NOT held (holders: $($holders -join ', '))"
 }
 
 $dump = (Invoke-Adb @("shell", "dumpsys", "package", $Package) | Out-String)
@@ -135,7 +121,7 @@ if ($notifications.Count) {
 }
 
 $logStart = (Invoke-Adb @("shell", "date", "+%s.000") | Out-String).Trim()
-Invoke-Adb @("shell", "am", "broadcast", "-n", "$Package/.DebugNotifyReceiver", "-a", "$Package.DEBUG_ACCESS") | Out-Null
+Invoke-Adb @("shell", "am", "broadcast", "-n", "$Package/com.blue.qingniao.DebugNotifyReceiver", "-a", "com.blue.qingniao.DEBUG_ACCESS") | Out-Null
 Start-Sleep -Seconds 2
 $debugLog = (Invoke-Adb @("logcat", "-d", "-T", $logStart, "-s", "QingniaoDebug") | Out-String)
 if ($debugLog -match "access=\{(.*)\}") {

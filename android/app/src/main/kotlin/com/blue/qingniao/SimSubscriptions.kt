@@ -51,6 +51,12 @@ object SimSubscriptions {
             active(context).map { it.subscriptionId } else null,
     )
 
+    internal fun notificationTestId(context: Context): Int {
+        val preferred = SubscriptionManager.getDefaultSmsSubscriptionId()
+        if (SmsSubscriptionIdentity.validId(preferred)) return preferred
+        return active(context).singleOrNull()?.subscriptionId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+    }
+
     internal fun incomingId(context: Context, intent: Intent): Int {
         val explicit = listOf(
             intent.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, -1),

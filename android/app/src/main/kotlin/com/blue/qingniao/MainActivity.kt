@@ -176,7 +176,9 @@ class MainActivity : FlutterActivity() {
                     intent.getCharSequenceExtra("sms_body")?.toString(),
                     intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
                 )
-                val address = intent.getStringExtra("address")
+                val address = if (NotificationEntry.isFromNotification(this, intent)) {
+                    intent.getStringExtra("address")
+                } else null
                 result.success(request?.fields() ?: mapOf("address" to address))
                 if (request == null && !address.isNullOrBlank()) Notifications.cancelForAddress(this, address)
                 intent = Intent(this, MainActivity::class.java)
@@ -298,7 +300,8 @@ class MainActivity : FlutterActivity() {
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); setIntent(intent)
-        events?.success(if (intent.getBooleanExtra("remoteSync", false)) "sync" else "intent")
+        val sync = NotificationEntry.isFromNotification(this, intent) && intent.getBooleanExtra("remoteSync", false)
+        events?.success(if (sync) "sync" else "intent")
     }
     override fun onDestroy() {
         handler.removeCallbacks(recoverOutgoing)

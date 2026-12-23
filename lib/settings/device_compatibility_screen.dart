@@ -1,6 +1,7 @@
 import 'package:qingniao/l10n/app_strings.dart';
 import 'package:flutter/material.dart';
 
+import '../aurora/aurora_theme.dart';
 import '../aurora/aurora_widgets.dart';
 import '../messaging/message_repository.dart';
 import '../messaging/models.dart';
@@ -72,9 +73,9 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
     }
   }
 
-  Future<void> _open(String method) async {
+  Future<void> _open(String method, [MessageRecord? arguments]) async {
     try {
-      await widget.repository.invoke<void>(method);
+      await widget.repository.invoke<void>(method, arguments);
     } catch (_) {
       if (mounted) {
         showAuroraSnack(
@@ -99,18 +100,48 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
     }
   }
 
-  Future<void> _testNotification() async {
+  Future<void> _testNotification(List<Map> channels) async {
     setState(() => _testing = true);
     try {
-      await widget.repository.invoke<bool>('testNotification');
+      String? channelId;
+      if (channels.length == 1) {
+        channelId = channels.first['id'] as String;
+      } else if (channels.length > 1) {
+        channelId = await showAuroraSheet<String>(
+          context: context,
+          builder: (context) => ListView(
+            shrinkWrap: true,
+            children: [
+              for (final channel in channels)
+                AuroraSettingTile(
+                  title: channel['label'] as String,
+                  subtitle: tr(
+                    channel['enabled'] == true ? 'Enabled' : 'Disabled',
+                  ),
+                  icon: Icons.sim_card_outlined,
+                  onTap: () => Navigator.pop(context, channel['id'] as String),
+                ),
+            ],
+          ),
+        );
+        if (channelId == null || !mounted) return;
+      }
+      final posted = await widget.repository.invoke<bool>('testNotification', {
+        if (channelId != null) 'channelId': channelId,
+      });
       if (!mounted) return;
       showAuroraSnack(
         context,
-        tr(
-          'Test notification requested. The system decides how to display it.',
-        ),
-        icon: Icons.notifications_active_outlined,
+        posted == true
+            ? tr(
+                'Test notification requested. The system decides how to display it.',
+              )
+            : tr('Notifications are not allowed'),
+        icon: posted == true
+            ? Icons.notifications_active_outlined
+            : Icons.notifications_off_outlined,
       );
+      await _refresh();
     } catch (error) {
       if (mounted) {
         showAuroraSnack(
@@ -130,18 +161,10 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
     String yes = "Enabled",
     String no = "Disabled",
   }) {
-    return ListTile(
-      title: Text(label),
-      subtitle: Text(
-        enabled == null
-            ? tr("Unavailable")
-            : enabled
-            ? tr(yes)
-            : tr(no),
-      ),
-      leading: Icon(
-        enabled == true ? Icons.check_circle_outline : Icons.info_outline,
-      ),
+    return AuroraSettingTile(
+      title: label,
+      subtitle: enabled == null ? tr('Unavailable') : tr(enabled ? yes : no),
+      icon: enabled == true ? Icons.check_circle_outline : Icons.info_outline,
     );
   }
 
@@ -153,6 +176,12 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
     final systemSmsPackage = access['systemSmsPackage'] as String?;
     final manufacturer = (device['manufacturer'] as String? ?? '')
         .toLowerCase();
+    final oplus = ['oneplus', 'oppo', 'realme'].contains(manufacturer);
+    final channels =
+        (device['messageChannels'] as List?)?.whereType<Map>().toList(
+          growable: false,
+        ) ??
+        const <Map>[];
     final guidance = switch (manufacturer) {
       'oneplus' || 'oppo' || 'realme' => tr(
         "ColorOS and OxygenOS may restrict background tasks. If tasks are delayed, check background activity, startup and notification settings. Menu names vary by system version.",
@@ -165,131 +194,161 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
       ),
     };
     return AuroraScaffold(
+      appBar: AppBar(
+        title: Text(tr('Device diagnostics')),
+        actions: [
+          IconButton(
+            onPressed: _loading ? null : _refresh,
+            tooltip: tr('Refresh'),
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
+      ),
       body: SafeArea(
+        top: false,
         child: ListView(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.only(bottom: 20),
           children: [
-            Row(
-              children: [
-                const BackButton(),
-                Expanded(child: Text(tr("Device diagnostics"))),
-                IconButton(
-                  onPressed: _loading ? null : _refresh,
-                  tooltip: tr("Refresh"),
-                  icon: const Icon(Icons.refresh),
-                ),
-              ],
-            ),
             if (_loading) const LinearProgressIndicator(),
-            if (_error != null) Text(_error!),
+            if (_error case final error?)
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: Text(
+                  error,
+                  style: TextStyle(color: context.colors.error),
+                ),
+              ),
             if (_device != null) ...[
-              Text(
-                '${device['manufacturer']} ${device['model']}',
-                style: Theme.of(context).textTheme.headlineSmall,
+              AuroraLargeHeader(
+                title: '${device['manufacturer']} ${device['model']}',
+                description:
+                    'Android API ${device['sdk']} · ${device['packageName']}',
               ),
-              Text('Android API ${device['sdk']} · ${device['packageName']}'),
-              const SizedBox(height: 16),
-              _status(
-                tr("Default SMS role"),
-                smsAccess.roleAvailable ? smsAccess.defaultApp : null,
-              ),
-              ListTile(
-                leading: const Icon(Icons.sms_outlined),
-                title: Text(tr('Default messaging app in Android')),
-                subtitle: Text(
-                  systemSmsPackage == null
-                      ? tr('Unavailable')
-                      : systemSmsPackage == device['packageName']
-                      ? tr('Qingniao')
-                      : systemSmsPackage,
-                ),
-              ),
-              _status(
-                tr('SMS components registered with Android'),
-                device['smsComponentsReady'] as bool?,
-              ),
-              if (!smsAccess.ready)
-                FilledButton.tonal(
-                  onPressed: _loading || _requestingAccess
-                      ? null
-                      : _requestAccess,
-                  child: Text(
-                    smsAccess.defaultApp
-                        ? tr('SMS access needs attention')
-                        : tr('Set as default SMS app'),
+              AuroraSection(
+                title: tr('SMS permissions'),
+                children: [
+                  _status(
+                    tr("Default SMS role"),
+                    smsAccess.roleAvailable ? smsAccess.defaultApp : null,
                   ),
-                ),
-              TextButton(
-                onPressed: _requestingAccess
-                    ? null
-                    : () => _open('defaultAppsSettings'),
-                child: Text(tr('Open system default apps')),
-              ),
-              if (['oneplus', 'oppo', 'realme'].contains(manufacturer))
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
+                  AuroraSettingTile(
+                    icon: Icons.sms_outlined,
+                    title: tr('Default messaging app in Android'),
+                    subtitle: systemSmsPackage == null
+                        ? tr('Unavailable')
+                        : systemSmsPackage == device['packageName']
+                        ? tr('Qingniao')
+                        : systemSmsPackage,
+                    onTap: _requestingAccess
+                        ? null
+                        : () => _open('defaultAppsSettings'),
                   ),
-                  child: Text(
-                    tr(
-                      "Some ColorOS and OxygenOS versions hide third-party SMS apps in the system picker. An empty list does not mean the default SMS role is missing; check the role status above.",
+                  _status(
+                    tr('SMS components registered with Android'),
+                    device['smsComponentsReady'] as bool?,
+                  ),
+                  _status(tr("Read SMS"), access['readSms'] as bool?),
+                  _status(tr("Receive SMS"), access['receiveSms'] as bool?),
+                  _status(tr("Send SMS"), access['sendSms'] as bool?),
+                  if (!smsAccess.ready)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                      child: FilledButton.tonalIcon(
+                        onPressed: _loading || _requestingAccess
+                            ? null
+                            : _requestAccess,
+                        icon: const Icon(Icons.sms_outlined),
+                        label: Text(
+                          smsAccess.defaultApp
+                              ? tr('SMS access needs attention')
+                              : tr('Set as default SMS app'),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              AuroraSection(
+                title: tr('Notification settings'),
+                children: [
+                  _status(
+                    tr('New message notifications'),
+                    device['messageAlertsEnabled'] as bool?,
+                  ),
+                  AuroraSettingTile(
+                    title: tr('Notification permission'),
+                    subtitle: device['notificationsEnabled'] == true
+                        ? tr('New message notifications are allowed')
+                        : tr('Notifications are not allowed'),
+                    icon: Icons.notifications_outlined,
+                    onTap: () => _open('notificationSettings'),
+                  ),
+                  for (final channel in channels)
+                    AuroraSettingTile(
+                      title: channel['label'] as String,
+                      subtitle: tr(
+                        channel['enabled'] == true ? 'Enabled' : 'Disabled',
+                      ),
+                      icon: Icons.sim_card_outlined,
+                      onTap: () => _open('messageChannelSettings', {
+                        'id': channel['id'],
+                      }),
+                    ),
+                  _status(
+                    tr('Live update indicator'),
+                    _capabilities?['fluidCloudEnabled'] == true &&
+                        _capabilities?['fluidCloudActive'] == true,
+                    yes: tr(
+                      'Enabled · Supported systems may show unread message live updates',
+                    ),
+                    no: tr('Disabled · Use standard notifications'),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                    child: FilledButton.icon(
+                      onPressed: _testing
+                          ? null
+                          : () => _testNotification(channels),
+                      icon: const Icon(Icons.notifications_active_outlined),
+                      label: Text(
+                        _testing ? tr('Sending') : tr('Send test notification'),
+                      ),
                     ),
                   ),
-                ),
-              _status(tr("Read SMS"), access['readSms'] as bool?),
-              _status(tr("Receive SMS"), access['receiveSms'] as bool?),
-              _status(tr("Send SMS"), access['sendSms'] as bool?),
-              _status(
-                tr('Live update indicator'),
-                _capabilities?['fluidCloud'] == true &&
-                        _capabilities?['fluidCloudActive'] == true
-                    ? true
-                    : false,
-                yes: tr(
-                  'Enabled · Supported systems may show unread message live updates',
-                ),
-                no: tr('Disabled · Use standard notifications'),
+                ],
               ),
-              _status(
-                tr('Background restriction'),
-                device['batteryRestricted'] as bool?,
-                yes: tr("Background activity is restricted"),
-                no: tr("No background restriction reported"),
-              ),
-              _status(tr("Battery saver"), device['powerSaveMode'] as bool?),
-              const SizedBox(height: 16),
-              Text(guidance),
-              const SizedBox(height: 12),
-              Text(
-                tr(
-                  "These are system-reported settings, not evidence of carrier or device compatibility testing.",
-                ),
+              AuroraSection(
+                title: tr('App permissions and background settings'),
+                children: [
+                  _status(
+                    tr('Background restriction'),
+                    device['batteryRestricted'] as bool?,
+                    yes: tr("Background activity is restricted"),
+                    no: tr("No background restriction reported"),
+                  ),
+                  _status(
+                    tr("Battery saver"),
+                    device['powerSaveMode'] as bool?,
+                  ),
+                  AuroraSettingTile(
+                    title: tr('App settings'),
+                    icon: Icons.settings_outlined,
+                    onTap: () => _open('appSettings'),
+                  ),
+                  if (oplus)
+                    AuroraSettingTile(
+                      title: tr('OPPO / OnePlus startup settings'),
+                      icon: Icons.power_settings_new_rounded,
+                      onTap: () => _open('autoStartSettings'),
+                    ),
+                  AuroraSettingTile(
+                    title: tr('Battery optimization'),
+                    subtitle: guidance,
+                    icon: Icons.battery_saver_outlined,
+                    onTap: () => _open('batterySettings'),
+                  ),
+                ],
               ),
             ],
-            const SizedBox(height: 20),
-            FilledButton.icon(
-              onPressed: _testing ? null : _testNotification,
-              icon: const Icon(Icons.notifications_active_outlined),
-              label: Text(
-                _testing ? tr('Sending') : tr('Send test notification'),
-              ),
-            ),
-            const SizedBox(height: 8),
-            FilledButton.tonal(
-              onPressed: () => _open('appSettings'),
-              child: Text(tr("App permissions and background settings")),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: () => _open('notificationSettings'),
-              child: Text(tr("Notification settings")),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: () => _open('batterySettings'),
-              child: Text(tr("Battery optimization")),
-            ),
           ],
         ),
       ),

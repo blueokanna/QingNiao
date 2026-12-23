@@ -172,6 +172,42 @@ class AuroraAppearance {
 
   Color get effectiveSeed => useDynamic ? (dynamicSeed ?? seed) : seed;
 
+  @override
+  bool operator ==(Object other) =>
+      other is AuroraAppearance &&
+      (
+            seed,
+            dynamicSeed,
+            useDynamic,
+            bubbleStyle,
+            morphShapes,
+            amoled,
+            fontFamily,
+            systemPalette,
+          ) ==
+          (
+            other.seed,
+            other.dynamicSeed,
+            other.useDynamic,
+            other.bubbleStyle,
+            other.morphShapes,
+            other.amoled,
+            other.fontFamily,
+            other.systemPalette,
+          );
+
+  @override
+  int get hashCode => Object.hash(
+    seed,
+    dynamicSeed,
+    useDynamic,
+    bubbleStyle,
+    morphShapes,
+    amoled,
+    fontFamily,
+    systemPalette,
+  );
+
   AuroraAppearance copyWith({
     Color? seed,
     Color? dynamicSeed,
@@ -317,12 +353,7 @@ ThemeData buildAuroraTheme({
     useMaterial3: true,
     brightness: brightness,
     colorScheme: scheme,
-    textTheme: textTheme.apply(
-      fontFamily: BundledFonts.families[appearance.fontFamily],
-      fontFamilyFallback: appearance.fontFamily == 'system'
-          ? null
-          : const ['HarmonyOSSans'],
-    ),
+    textTheme: textTheme,
     fontFamily: BundledFonts.families[appearance.fontFamily],
     fontFamilyFallback: appearance.fontFamily == 'system'
         ? null

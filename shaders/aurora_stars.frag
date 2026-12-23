@@ -40,32 +40,29 @@ void main() {
   float radius = 0.48 + 0.82 * geometry.b;
   // Most fragments are empty sky. Skip noise evaluation outside the maximum
   // star + halo + drift bounds instead of running it across the full screen.
-  if (any(greaterThan(abs(point - anchor), vec2(radius * 2.6 + 1.5)))) {
-    fragColor = vec4(base, 1.0);
-    return;
+  if (all(lessThanEqual(abs(point - anchor), vec2(radius * 2.6 + 1.5)))) {
+    vec3 seeds = parameters(cell, 3.0);
+    if (seeds.b >= 0.5) {
+      vec3 light = parameters(cell, 1.0);
+      vec3 motion = parameters(cell, 2.0);
+      float period = mix(64.0, 160.0, light.b);
+      float phase = light.g * 73.0;
+      float shimmer = 0.65 * slowNoise(uTime / period + phase, seeds.r + 1.0)
+          + 0.35 * slowNoise(uTime / (period * 2.37) + phase, seeds.g + 3.0);
+      float driftPeriod = mix(240.0, 600.0, motion.g);
+      vec2 drift = vec2(
+          slowNoise(uTime / driftPeriod + phase, seeds.r + 5.0),
+          slowNoise(uTime / (driftPeriod * 1.73) + phase, seeds.g + 7.0));
+      vec2 center = anchor + drift * (0.25 + 0.95 * motion.r);
+      float distanceToStar = length(point - center);
+      float core = 1.0 - smoothstep(max(0.0, radius - 0.5), radius + 0.5, distanceToStar);
+      float halo = (1.0 - smoothstep(radius, radius * 2.6, distanceToStar))
+          * smoothstep(0.75, 1.0, light.r) * 0.025 * (1.0 - uAmoled);
+      float alpha = (core * (mix(0.10, 0.18, uAmoled) + light.r * 0.18 + shimmer * 0.018)
+          + halo) * seeds.b;
+      vec3 spectrum = mix(vec3(0.90, 0.95, 1.0), vec3(1.0, 0.95, 0.88), motion.b);
+      base = mix(base, uStar * spectrum, alpha);
+    }
   }
-  vec3 light = parameters(cell, 1.0);
-  vec3 motion = parameters(cell, 2.0);
-  vec3 seeds = parameters(cell, 3.0);
-  if (seeds.b < 0.5) {
-    fragColor = vec4(base, 1.0);
-    return;
-  }
-  float period = mix(64.0, 160.0, light.b);
-  float phase = light.g * 73.0;
-  float shimmer = 0.65 * slowNoise(uTime / period + phase, seeds.r + 1.0)
-      + 0.35 * slowNoise(uTime / (period * 2.37) + phase, seeds.g + 3.0);
-  float driftPeriod = mix(240.0, 600.0, motion.g);
-  vec2 drift = vec2(
-      slowNoise(uTime / driftPeriod + phase, seeds.r + 5.0),
-      slowNoise(uTime / (driftPeriod * 1.73) + phase, seeds.g + 7.0));
-  vec2 center = anchor + drift * (0.25 + 0.95 * motion.r);
-  float distanceToStar = length(point - center);
-  float core = 1.0 - smoothstep(max(0.0, radius - 0.5), radius + 0.5, distanceToStar);
-  float halo = (1.0 - smoothstep(radius, radius * 2.6, distanceToStar))
-      * smoothstep(0.75, 1.0, light.r) * 0.025 * (1.0 - uAmoled);
-  float alpha = (core * (mix(0.10, 0.18, uAmoled) + light.r * 0.18 + shimmer * 0.018)
-      + halo) * seeds.b;
-  vec3 spectrum = mix(vec3(0.90, 0.95, 1.0), vec3(1.0, 0.95, 0.88), motion.b);
-  fragColor = vec4(mix(base, uStar * spectrum, alpha), 1.0);
+  fragColor = vec4(base, 1.0);
 }

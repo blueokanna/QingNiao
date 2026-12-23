@@ -32,24 +32,25 @@ object SmsAccess {
     fun hasRequiredComponents(context: Context): Boolean {
         val manager = context.packageManager
         fun intent(action: String) = Intent(action).setPackage(context.packageName)
-        val smsto = Uri.fromParts("smsto", "", null)
-        val sendTo = intent(Intent.ACTION_SENDTO).setData(smsto)
-        val respond = intent("android.intent.action.RESPOND_VIA_MESSAGE").setData(smsto)
         val sms = intent(Telephony.Sms.Intents.SMS_DELIVER_ACTION)
         val mms = intent(Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION)
             .setType("application/vnd.wap.mms-message")
 
-        return manager.queryIntentActivities(sendTo, PackageManager.MATCH_DEFAULT_ONLY)
-            .any { it.activityInfo?.exported == true } &&
-            manager.queryIntentServices(respond, 0).any {
-                it.serviceInfo?.exported == true &&
-                    it.serviceInfo.permission == "android.permission.SEND_RESPOND_VIA_MESSAGE"
-            } &&
-            manager.queryBroadcastReceivers(sms, 0).any {
+        return manager.queryBroadcastReceivers(sms, 0).any {
                 it.activityInfo?.exported == true && it.activityInfo.permission == "android.permission.BROADCAST_SMS"
             } &&
             manager.queryBroadcastReceivers(mms, 0).any {
                 it.activityInfo?.exported == true && it.activityInfo.permission == "android.permission.BROADCAST_WAP_PUSH"
+            } && listOf("sms", "smsto", "mms", "mmsto").all { scheme ->
+                val uri = Uri.fromParts(scheme, "", null)
+                val send = intent(Intent.ACTION_SENDTO).setData(uri)
+                val respond = intent("android.intent.action.RESPOND_VIA_MESSAGE").setData(uri)
+                manager.queryIntentActivities(send, PackageManager.MATCH_DEFAULT_ONLY)
+                    .any { it.activityInfo?.exported == true } &&
+                    manager.queryIntentServices(respond, PackageManager.MATCH_DEFAULT_ONLY).any {
+                        it.serviceInfo?.exported == true &&
+                            it.serviceInfo.permission == "android.permission.SEND_RESPOND_VIA_MESSAGE"
+                    }
             }
     }
 }

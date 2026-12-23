@@ -145,7 +145,6 @@ class AuroraEngine extends ChangeNotifier {
   double _refreshRate = 60;
   double _elapsedSeconds = 0;
   int _ambientFrame = 0;
-  bool _scrolling = false;
   bool _paused = false;
   bool _reduceMotion = false;
   bool _backdropEnabled = true;
@@ -158,7 +157,6 @@ class AuroraEngine extends ChangeNotifier {
 
   AuroraMotionLevel get motionLevel => _motionLevel;
   AuroraQuality get quality => _quality;
-  bool get scrolling => _scrolling;
   bool get paused => _paused;
   bool get reduceMotion => _reduceMotion;
   double get elapsedSeconds => _elapsedSeconds;
@@ -245,11 +243,6 @@ class AuroraEngine extends ChangeNotifier {
     _paused = false;
     _lastElapsed = null;
     _syncTicker();
-  }
-
-  void setScrolling(bool value) {
-    if (_scrolling == value) return;
-    _scrolling = value;
   }
 
   AuroraSpring spring({

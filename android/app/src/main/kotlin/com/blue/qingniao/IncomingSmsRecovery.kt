@@ -47,10 +47,12 @@ internal object IncomingSmsRecovery {
 
     fun restore(context: Context) {
         val app = context.applicationContext
+        if (!app.getDatabasePath(IncomingSmsStore.DATABASE_NAME).exists()) return
         MessageIo.smsDeliveryExecutor.execute {
             try {
+                if (!SmsAccess.isDefaultSmsApp(app)) return@execute
                 IncomingSmsStore(app).use { store ->
-                    if (store.hasPending() && SmsAccess.isDefaultSmsApp(app)) {
+                    if (store.hasPending()) {
                         schedule(app)
                         drainSoon(app)
                     }

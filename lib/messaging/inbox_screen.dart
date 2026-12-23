@@ -73,6 +73,14 @@ class _InboxScreenState extends State<InboxScreen> {
     }
   }
 
+  Future<void> _openSystemSettings(Future<void> Function() open) async {
+    try {
+      await open();
+    } catch (error) {
+      if (mounted) showAuroraSnack(context, messageError(error));
+    }
+  }
+
   Future<void> _openThread(ThreadSummary thread) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -507,6 +515,23 @@ class _InboxScreenState extends State<InboxScreen> {
                 ),
                 if (!hub.access.ready && !hub.loading)
                   SliverToBoxAdapter(child: _accessCard(context, hub)),
+                if (hub.access.ready &&
+                    !hub.access.notifications &&
+                    (AppScope.maybeOf(context)?.notifications ?? true))
+                  SliverToBoxAdapter(
+                    child: AuroraSection(
+                      children: [
+                        AuroraSettingTile(
+                          title: tr('Notifications are not allowed'),
+                          subtitle: tr('Notification settings'),
+                          icon: Icons.notifications_off_outlined,
+                          onTap: () => _openSystemSettings(
+                            widget.repository.openNotificationSettings,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 if (hub.error != null)
                   SliverToBoxAdapter(
                     child: AuroraErrorBanner(
@@ -611,6 +636,7 @@ class _InboxScreenState extends State<InboxScreen> {
 
   Widget _accessCard(BuildContext context, MessageHub hub) {
     final scheme = context.colors;
+    final defaultApp = hub.access.defaultApp;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
       child: AuroraGlass(
@@ -642,14 +668,20 @@ class _InboxScreenState extends State<InboxScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        tr("Make Qingniao your default SMS app"),
+                        defaultApp
+                            ? tr('SMS access needs attention')
+                            : tr('Make Qingniao your default SMS app'),
                         style: context.texts.titleMedium,
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        tr(
-                          "The default SMS role is required to read, receive and send messages.",
-                        ),
+                        defaultApp
+                            ? tr(
+                                'Grant SMS permissions to receive and display messages',
+                              )
+                            : tr(
+                                'The default SMS role is required to read, receive and send messages.',
+                              ),
                         style: context.texts.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -676,12 +708,24 @@ class _InboxScreenState extends State<InboxScreen> {
                   label: Text(
                     _requesting
                         ? tr("Waiting for system confirmation\u2026")
+                        : defaultApp
+                        ? tr('SMS permissions')
                         : tr("Set as default SMS app"),
                   ),
                 ),
                 TextButton(
-                  onPressed: () => widget.repository.openAppSettings(),
-                  child: Text(tr("App settings")),
+                  onPressed: _requesting
+                      ? null
+                      : () => _openSystemSettings(
+                          defaultApp
+                              ? widget.repository.openAppSettings
+                              : widget.repository.openDefaultAppsSettings,
+                        ),
+                  child: Text(
+                    defaultApp
+                        ? tr('App settings')
+                        : tr('Open system default apps'),
+                  ),
                 ),
               ],
             ),

@@ -25,12 +25,73 @@ object Notifications {
     const val KEY_REPLY = "qingniao_reply"
     const val GROUP = "com.blue.qingniao.MESSAGES"
     const val SUMMARY_ID = 4100
+    private const val TEST_ID = 4101
     private const val POST_PROMOTED = "android.permission.POST_PROMOTED_NOTIFICATIONS"
+    // The extra is the API 36 compatibility path for the API 37 builder method.
+    private const val REQUEST_PROMOTION = "android.requestPromotedOngoing"
     private const val EXTRA_ADDRESS = "qingniao.message.address"
     internal const val EXTRA_TAG = "qingniao.notification.tag"
 
     private fun channelId(subscriptionId: Int): String =
         if (SmsSubscriptionIdentity.validId(subscriptionId)) "messages_$subscriptionId" else "messages_unknown"
+
+    internal fun channelStatus(context: Context): List<Map<String, Any>> =
+        context.getSystemService(NotificationManager::class.java).notificationChannels
+            .filter { it.id.startsWith("messages_") }
+            .map { channel ->
+                mapOf(
+                    "id" to channel.id,
+                    "label" to channel.name.toString(),
+                    "enabled" to (channel.importance != NotificationManager.IMPORTANCE_NONE),
+                )
+            }
+
+    internal fun userEnabled(context: Context): Boolean =
+        AppPrefs.bool(context.getSharedPreferences("appearance", Context.MODE_PRIVATE), "notifications", true)
+
+    private fun messageChannel(context: Context, manager: NotificationManager, subscriptionId: Int): NotificationChannel? {
+        val id = channelId(subscriptionId)
+        val existing = manager.getNotificationChannel(id)
+        if (existing?.importance == NotificationManager.IMPORTANCE_NONE) return null
+        val label = SimSubscriptions.notificationLabel(context, subscriptionId)
+        val description = LocalizedResources.text(context, R.string.notification_messages)
+        if (existing?.name == label && existing.description == description) return existing
+        val channel = NotificationChannel(id, label, NotificationManager.IMPORTANCE_HIGH).apply {
+            this.description = description
+            enableVibration(true)
+            setShowBadge(true)
+        }
+        manager.createNotificationChannel(channel)
+        return manager.getNotificationChannel(id)?.takeUnless { it.importance == NotificationManager.IMPORTANCE_NONE }
+    }
+
+    internal fun postTest(context: Context, selectedChannel: String?): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.cancel(TEST_ID)
+        if (!userEnabled(context) || !manager.areNotificationsEnabled()) return false
+        val channel = if (selectedChannel == null) {
+            messageChannel(context, manager, SimSubscriptions.notificationTestId(context))
+        } else if (selectedChannel.startsWith("messages_")) {
+            manager.getNotificationChannel(selectedChannel)
+        } else null
+        if (channel == null || channel.importance == NotificationManager.IMPORTANCE_NONE) return false
+        val text = LocalizedResources.text(context, R.string.notification_test_body)
+        val notification = Notification.Builder(context, channel.id)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setContentTitle(LocalizedResources.text(context, R.string.notification_test_title))
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(context, TEST_ID, NotificationEntry.open(context), PendingIntent.FLAG_IMMUTABLE))
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .build()
+        return try {
+            manager.notify(TEST_ID, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
 
     fun showSms(
         context: Context,
@@ -38,6 +99,7 @@ object Notifications {
         body: String,
         subscriptionId: Int,
         threadId: Long,
+        allowMessageActions: Boolean = true,
     ) {
         val prefs = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
         if (!AppPrefs.bool(prefs, "notifications", true)) return
@@ -48,25 +110,13 @@ object Notifications {
         AuroraStore(context).use { store ->
             if (store.isBlocked(address) || (threadId >= 0 && store.isMuted(threadId))) return
         }
-        val channelId = channelId(subscriptionId)
-        val simLabel = SimSubscriptions.notificationLabel(context, subscriptionId)
-        val channel = NotificationChannel(
-            channelId,
-            simLabel,
-            NotificationManager.IMPORTANCE_HIGH,
-        ).apply {
-            description = LocalizedResources.text(context, R.string.notification_messages)
-            enableVibration(true)
-            setShowBadge(true)
-        }
-        manager.createNotificationChannel(channel)
+        val channel = messageChannel(context, manager, subscriptionId) ?: return
 
         val identity = MessageNotificationIdentity.of(address, subscriptionId)
         val id = identity.id
-        val open = Intent(context, MainActivity::class.java)
+        val open = NotificationEntry.open(context)
             .setData(Uri.parse(identity.actionUri("open")))
             .putExtra("address", address)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val contentIntent = PendingIntent.getActivity(
             context,
             id,
@@ -74,67 +124,11 @@ object Notifications {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val replyIntent = Intent(context, ReplyReceiver::class.java)
-            .setData(Uri.parse(identity.actionUri("reply")))
-            .putExtra(EXTRA_TAG, identity.tag)
-            .putExtra("address", address)
-            .putExtra("sub", subscriptionId)
-            .putExtra("notif", id)
-        val replyPending = PendingIntent.getBroadcast(
-            context,
-            id,
-            replyIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-        )
-        val remoteInput = RemoteInputBuilder.build(context)
-        val replyAction = Notification.Action.Builder(
-            Icon.createWithResource(context, android.R.drawable.ic_menu_send),
-            LocalizedResources.text(context, R.string.notification_reply),
-            replyPending,
-        ).addRemoteInput(remoteInput).build()
-
-        val readIntent = Intent(context, MarkReadReceiver::class.java)
-            .setData(Uri.parse(identity.actionUri("read")))
-            .putExtra(EXTRA_TAG, identity.tag)
-            .putExtra("address", address)
-            .putExtra("thread", threadId)
-            .putExtra("notif", id)
-        val readPending = PendingIntent.getBroadcast(
-            context,
-            id + 1,
-            readIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val readAction = Notification.Action.Builder(
-            Icon.createWithResource(context, android.R.drawable.ic_menu_view),
-            LocalizedResources.text(context, R.string.notification_mark_read),
-            readPending,
-        ).build()
-
         val text = if (preview) body else LocalizedResources.text(context, R.string.notification_new_message)
         val otp = if (preview) extractOtp(context, body) else null
-        val copyPending = otp?.let { code ->
-            PendingIntent.getBroadcast(
-                context,
-                id + 2,
-                Intent(context, CopyOtpReceiver::class.java)
-                    .setData(Uri.parse(identity.actionUri("copy")))
-                    .putExtra(EXTRA_TAG, identity.tag)
-                    .putExtra("code", code)
-                    .putExtra("notif", id),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        }
-        val copyAction = copyPending?.let {
-            Notification.Action.Builder(
-                Icon.createWithResource(context, android.R.drawable.ic_menu_edit),
-                LocalizedResources.text(context, R.string.notification_copy_code),
-                it,
-            ).build()
-        }
-        val builder = Notification.Builder(context, channelId)
+        val builder = Notification.Builder(context, channel.id)
             .setSmallIcon(R.drawable.ic_stat_message)
-            .setSubText(simLabel)
+            .setSubText(channel.name)
             .addExtras(android.os.Bundle().apply { putString(EXTRA_ADDRESS, address) })
             .setContentTitle(address)
             .setContentText(text)
@@ -142,40 +136,97 @@ object Notifications {
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
             .setGroup(GROUP)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setOnlyAlertOnce(false)
-            .addAction(replyAction)
-        if (copyAction != null) builder.addAction(copyAction)
-        builder.addAction(readAction)
 
+        if (allowMessageActions) {
+            builder.addAction(replyAction(context, identity, address, subscriptionId))
+        }
+        if (otp != null) builder.addAction(copyAction(context, identity, otp))
+        if (allowMessageActions) builder.addAction(readAction(context, identity, address, threadId))
 
-        val promoted = canPromote(context) && AppPrefs.bool(prefs, "fluidCloud", true)
+        val promoted = allowMessageActions && channel.importance > NotificationManager.IMPORTANCE_MIN &&
+            AppPrefs.bool(prefs, "fluidCloud", true) && promotionActive(context)
         if (promoted && Build.VERSION.SDK_INT >= 36) {
-            try {
-                builder
-                    .setOngoing(true)
-                    .setAutoCancel(false)
-                    .setShortCriticalText(if (otp != null) "OTP" else "SMS")
-                requestPromotedOngoing(builder)
-            } catch (_: Throwable) {
-
+            builder.setOngoing(true).setAutoCancel(false)
+                .setShortCriticalText(if (otp != null) "OTP" else "SMS")
+                .addExtras(android.os.Bundle().apply { putBoolean(REQUEST_PROMOTION, true) })
+            if (!runCatching { builder.build().hasPromotableCharacteristics() }.getOrDefault(false)) {
+                builder.setOngoing(false).setAutoCancel(true).setShortCriticalText(null)
+                builder.addExtras(android.os.Bundle().apply { putBoolean(REQUEST_PROMOTION, false) })
             }
         }
 
-        val summary = Notification.Builder(context, channelId)
+        val summary = Notification.Builder(context, channel.id)
             .setSmallIcon(R.drawable.ic_stat_message)
             .setContentTitle(LocalizedResources.text(context, R.string.app_name))
             .setContentText(LocalizedResources.text(context, R.string.notification_new_message))
+            .setContentIntent(PendingIntent.getActivity(context, SUMMARY_ID, NotificationEntry.open(context), PendingIntent.FLAG_IMMUTABLE))
             .setGroup(GROUP)
             .setGroupSummary(true)
-            .setAutoCancel(true)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
             .build()
         try {
             manager.notify(identity.tag, id, builder.build())
             manager.notify(SUMMARY_ID, summary)
         } catch (_: SecurityException) {
         }
+    }
+
+    private fun replyAction(context: Context, identity: MessageNotificationIdentity, address: String,
+                            subscriptionId: Int): Notification.Action {
+        val replyIntent = Intent(context, ReplyReceiver::class.java)
+            .setData(Uri.parse(identity.actionUri("reply")))
+            .putExtra(EXTRA_TAG, identity.tag)
+            .putExtra("address", address)
+            .putExtra("sub", subscriptionId)
+            .putExtra("notif", identity.id)
+        val replyPending = PendingIntent.getBroadcast(
+            context,
+            identity.id,
+            replyIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        return Notification.Action.Builder(
+            Icon.createWithResource(context, android.R.drawable.ic_menu_send),
+            LocalizedResources.text(context, R.string.notification_reply),
+            replyPending,
+        ).addRemoteInput(RemoteInputBuilder.build(context)).setAuthenticationRequired(true).build()
+    }
+
+    private fun readAction(context: Context, identity: MessageNotificationIdentity, address: String,
+                           threadId: Long): Notification.Action {
+        val readIntent = Intent(context, MarkReadReceiver::class.java)
+            .setData(Uri.parse(identity.actionUri("read")))
+            .putExtra(EXTRA_TAG, identity.tag)
+            .putExtra("address", address)
+            .putExtra("thread", threadId)
+            .putExtra("notif", identity.id)
+        val readPending = PendingIntent.getBroadcast(
+            context,
+            identity.id,
+            readIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Action.Builder(
+            Icon.createWithResource(context, android.R.drawable.ic_menu_view),
+            LocalizedResources.text(context, R.string.notification_mark_read),
+            readPending,
+        ).setAuthenticationRequired(true).build()
+    }
+
+    private fun copyAction(context: Context, identity: MessageNotificationIdentity, code: String): Notification.Action {
+        val copy = Intent(context, CopyOtpReceiver::class.java)
+            .setData(Uri.parse(identity.actionUri("copy")))
+            .putExtra(EXTRA_TAG, identity.tag)
+            .putExtra("code", code)
+            .putExtra("notif", identity.id)
+        return Notification.Action.Builder(
+            Icon.createWithResource(context, android.R.drawable.ic_menu_edit),
+            LocalizedResources.text(context, R.string.notification_copy_code),
+            PendingIntent.getBroadcast(context, identity.id, copy, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
+        ).setAuthenticationRequired(true).build()
     }
 
     fun showProgress(
@@ -188,31 +239,18 @@ object Notifications {
         val prefs = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
         if (!AppPrefs.bool(prefs, "notifications", true)) return
         val manager = context.getSystemService(NotificationManager::class.java)
-        val channelId = channelId(subscriptionId)
-        val simLabel = SimSubscriptions.notificationLabel(context, subscriptionId)
-        manager.createNotificationChannel(
-            NotificationChannel(
-                channelId,
-                simLabel,
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = LocalizedResources.text(context, R.string.notification_messages)
-                enableVibration(true)
-                setShowBadge(true)
-            },
-        )
-        val open = Intent(context, MainActivity::class.java)
-            .putExtra("address", address)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        if (!manager.areNotificationsEnabled()) return
+        val channel = messageChannel(context, manager, subscriptionId) ?: return
+        val open = NotificationEntry.open(context).putExtra("address", address)
         val contentIntent = PendingIntent.getActivity(
             context,
             notificationId,
             open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val builder = Notification.Builder(context, channelId)
+        val builder = Notification.Builder(context, channel.id)
             .setSmallIcon(R.drawable.ic_stat_message)
-            .setSubText(simLabel)
+            .setSubText(channel.name)
             .setContentTitle(address.ifBlank { "MMS" })
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
@@ -232,39 +270,15 @@ object Notifications {
 
     
     fun canPromote(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < 36) return false
-        if (context.checkSelfPermission(POST_PROMOTED) != PackageManager.PERMISSION_GRANTED) return false
-        return promotionApiAvailable()
+        return Build.VERSION.SDK_INT >= 36 && context.checkSelfPermission(POST_PROMOTED) == PackageManager.PERMISSION_GRANTED
     }
 
     
     fun promotionActive(context: Context): Boolean {
-        if (!canPromote(context)) return false
-        return try {
-            val manager = context.getSystemService(NotificationManager::class.java)
-            val method = NotificationManager::class.java.getMethod("canPostPromotedNotifications")
-            method.invoke(manager) as? Boolean ?: false
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    private fun promotionApiAvailable(): Boolean = try {
-        NotificationManager::class.java.getMethod("canPostPromotedNotifications")
-        true
-    } catch (_: Throwable) {
-
-        false
-    }
-
-    
-    private fun requestPromotedOngoing(builder: Notification.Builder) {
-        try {
-            val method = Notification.Builder::class.java
-                .getMethod("setRequestPromotedOngoing", Boolean::class.javaPrimitiveType)
-            method.invoke(builder, true)
-        } catch (_: Throwable) {
-        }
+        if (Build.VERSION.SDK_INT < 36 || !canPromote(context)) return false
+        return runCatching {
+            context.getSystemService(NotificationManager::class.java).canPostPromotedNotifications()
+        }.getOrDefault(false)
     }
 
     fun fluidCloudEnabled(context: Context): Boolean {
@@ -321,13 +335,13 @@ private object RemoteInputBuilder {
 }
 
 
+private val otpPattern = Regex("(?<!\\d)(\\d{4,8})(?!\\d)")
+
 private fun extractOtp(context: Context, body: String): String? {
     val lower = body.lowercase()
     val keywords = context.resources.getStringArray(R.array.verification_keywords)
     if (keywords.none { lower.contains(it) }) return null
-    val candidates = Regex("(?<!\\d)(\\d{4,8})(?!\\d)").findAll(body).take(2).toList()
-    if (candidates.size != 1) return null
-    val code = candidates.first().groupValues[1]
+    val code = otpPattern.findAll(body).take(2).singleOrNull()?.groupValues?.get(1) ?: return null
     if (code.length == 4 && (code.startsWith("19") || code.startsWith("20"))) return null
     return code
 }
@@ -389,35 +403,31 @@ class MarkReadReceiver : BroadcastReceiver() {
         val threadId = intent.getLongExtra("thread", -1)
         val address = intent.getStringExtra("address")
         val notificationId = intent.getIntExtra("notif", address?.hashCode() ?: 0)
-        try {
-            val values = ContentValues().apply {
-                put("read", 1)
-                put("seen", 1)
+        val tag = intent.getStringExtra(Notifications.EXTRA_TAG)
+        val pending = SmsBroadcastCompletion(goAsync())
+        pending.finishByDeadline()
+        MessageIo.receiverExecutor.execute {
+            try {
+                if (!SmsAccess.isDefaultSmsApp(context)) return@execute
+                val values = ContentValues().apply {
+                    put("read", 1)
+                    put("seen", 1)
+                }
+                if (threadId >= 0) {
+                    val args = arrayOf(threadId.toString())
+                    val selection = "thread_id=? AND read=0"
+                    context.contentResolver.update(Telephony.Sms.CONTENT_URI, values, selection, args)
+                    context.contentResolver.update(Telephony.Mms.CONTENT_URI, values, selection, args)
+                } else if (address != null) {
+                    context.contentResolver.update(Telephony.Sms.CONTENT_URI, values, "address=? AND read=0", arrayOf(address))
+                }
+                if (address != null) Notifications.cancelForAddress(context, address)
+                else Notifications.cancel(context, notificationId, tag)
+            } catch (error: Exception) {
+                android.util.Log.w("MessageNotifications", "Mark read unavailable: ${error.javaClass.simpleName}")
+            } finally {
+                pending.finish()
             }
-            if (threadId >= 0) {
-                context.contentResolver.update(
-                    Telephony.Sms.CONTENT_URI,
-                    values,
-                    "thread_id=? AND read=0",
-                    arrayOf(threadId.toString()),
-                )
-                context.contentResolver.update(
-                    Telephony.Mms.CONTENT_URI,
-                    values,
-                    "thread_id=? AND read=0",
-                    arrayOf(threadId.toString()),
-                )
-            } else if (address != null) {
-                context.contentResolver.update(
-                    Telephony.Sms.CONTENT_URI,
-                    values,
-                    "address=? AND read=0",
-                    arrayOf(address),
-                )
-            }
-            if (address != null) Notifications.cancelForAddress(context, address)
-            else Notifications.cancel(context, notificationId, intent.getStringExtra(Notifications.EXTRA_TAG))
-        } catch (_: Exception) {
         }
     }
 }

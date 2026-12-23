@@ -37,6 +37,9 @@ class _QingniaoAppState extends State<QingniaoApp>
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
   final _navigatorKey = GlobalKey<NavigatorState>();
   int? _announcedUpdate;
+  AuroraAppearance? _themedAppearance;
+  late ThemeData _lightTheme;
+  late ThemeData _darkTheme;
 
   void _onUpdate() {
     final release = _updates.release;
@@ -127,6 +130,18 @@ class _QingniaoAppState extends State<QingniaoApp>
       animation: widget.settings,
       builder: (context, _) {
         final settings = widget.settings;
+        final appearance = settings.appearance;
+        if (appearance != _themedAppearance) {
+          _lightTheme = buildAuroraTheme(
+            brightness: Brightness.light,
+            appearance: appearance,
+          );
+          _darkTheme = buildAuroraTheme(
+            brightness: Brightness.dark,
+            appearance: appearance,
+          );
+          _themedAppearance = appearance;
+        }
         return AppScope(
           settings: settings,
           child: UpdateScope(
@@ -147,14 +162,8 @@ class _QingniaoAppState extends State<QingniaoApp>
                 GlobalWidgetsLocalizations.delegate,
                 GlobalCupertinoLocalizations.delegate,
               ],
-              theme: buildAuroraTheme(
-                brightness: Brightness.light,
-                appearance: settings.appearance,
-              ),
-              darkTheme: buildAuroraTheme(
-                brightness: Brightness.dark,
-                appearance: settings.appearance,
-              ),
+              theme: _lightTheme,
+              darkTheme: _darkTheme,
               themeMode: settings.themeMode,
               builder: (context, child) {
                 final reduce = MediaQuery.disableAnimationsOf(context);

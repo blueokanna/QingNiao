@@ -23,7 +23,7 @@ class _AuroraTabTransitionState extends State<AuroraTabTransition> {
     (index) => AuroraEngine.instance.spring(
       value: index == widget.index ? 1 : 0,
       stiffness: 380,
-      dampingRatio: 1,
+      dampingRatio: .86,
     ),
   );
   late final Set<int> _visited = {widget.index};
@@ -45,7 +45,8 @@ class _AuroraTabTransitionState extends State<AuroraTabTransition> {
     assert(widget.children.length == _springs.length);
     if (oldWidget.index == widget.index) return;
     _visited.add(widget.index);
-    final reduce = AuroraMotion.isReduced(context) ||
+    final reduce =
+        AuroraMotion.isReduced(context) ||
         !TickerMode.valuesOf(context).enabled;
     for (var i = 0; i < _springs.length; i++) {
       final target = i == widget.index ? 1.0 : 0.0;
@@ -70,44 +71,45 @@ class _AuroraTabTransitionState extends State<AuroraTabTransition> {
     child: Stack(
       fit: StackFit.expand,
       children: [
-        for (var i = 0; i < widget.children.length; i++)
-          if (_visited.contains(i))
-            AnimatedBuilder(
-              key: ValueKey(i),
-              animation: _springs[i],
-              child: RepaintBoundary(
-                child: ExcludeFocus(
-                  excluding: i != widget.index,
-                  child: TickerMode(
-                    enabled: i == widget.index,
-                    child: widget.children[i],
-                  ),
+        for (final i in [
+          ..._visited.where((index) => index != widget.index),
+          widget.index,
+        ])
+          AnimatedBuilder(
+            key: ValueKey(i),
+            animation: _springs[i],
+            child: RepaintBoundary(
+              child: ExcludeFocus(
+                excluding: i != widget.index,
+                child: TickerMode(
+                  enabled: i == widget.index,
+                  child: widget.children[i],
                 ),
               ),
-              builder: (context, child) {
-                final progress = _springs[i].value.clamp(0.0, 1.0);
-                // Release inactive page elements and their listeners after exit.
-                if (progress == 0 && i != widget.index) {
-                  return const SizedBox.shrink();
-                }
-                return Offstage(
-                  offstage: progress == 0 && i != widget.index,
-                  child: IgnorePointer(
-                    ignoring: i != widget.index,
-                    child: ExcludeSemantics(
-                      excluding: i != widget.index,
-                      child: Opacity(
-                        opacity: progress,
-                        child: Transform.translate(
-                          offset: Offset(0, 16 * (1 - progress)),
-                          child: child,
-                        ),
-                      ),
+            ),
+            builder: (context, child) {
+              final spring = _springs[i];
+              final selected = i == widget.index;
+              // Release inactive page elements and their listeners after exit.
+              if (!selected && spring.settled) return const SizedBox.shrink();
+              final opacity = Curves.easeOut.transform(
+                spring.value.clamp(0.0, 1.0),
+              );
+              return IgnorePointer(
+                ignoring: !selected,
+                child: ExcludeSemantics(
+                  excluding: !selected,
+                  child: Opacity(
+                    opacity: opacity,
+                    child: Transform.translate(
+                      offset: Offset(0, 16 * (1 - spring.value)),
+                      child: child,
                     ),
                   ),
-                );
-              },
-            ),
+                ),
+              );
+            },
+          ),
       ],
     ),
   );

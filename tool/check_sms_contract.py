@@ -48,6 +48,14 @@ job = next(node for node in app.findall('service')
            if node.get(ANDROID + 'name') == '.IncomingSmsRecoveryService')
 assert job.get(ANDROID + 'permission') == 'android.permission.BIND_JOB_SERVICE'
 
+notification_entry = next(node for node in app.findall('activity-alias')
+                          if node.get(ANDROID + 'name') == '.NotificationEntry')
+assert notification_entry.get(ANDROID + 'targetActivity') == '.MainActivity'
+assert notification_entry.get(ANDROID + 'exported') == 'false'
+for name in ('.ReplyReceiver', '.MarkReadReceiver', '.CopyOtpReceiver'):
+    receiver = next(node for node in app.findall('receiver') if node.get(ANDROID + 'name') == name)
+    assert receiver.get(ANDROID + 'exported') == 'false', name
+
 for name in ('.LauncherBird', '.LauncherLeaf', '.LauncherChat'):
     alias = next(node for node in app.findall('activity-alias') if node.get(ANDROID + 'name') == name)
     assert alias.get(ANDROID + 'targetActivity') == '.MainActivity', name

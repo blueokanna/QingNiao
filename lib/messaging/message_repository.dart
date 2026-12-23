@@ -66,6 +66,9 @@ class MessageRepository {
 
   Future<void> openAppSettings() => _channel.invokeMethod<void>('appSettings');
 
+  Future<void> openDefaultAppsSettings() =>
+      _channel.invokeMethod<void>('defaultAppsSettings');
+
   Future<void> openNotificationSettings() =>
       _channel.invokeMethod<void>('notificationSettings');
 

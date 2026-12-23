@@ -19,8 +19,9 @@ internal data class IncomingSms(
     companion object {
         fun key(pdus: List<ByteArray>, format: String?, subscriptionId: Int, slotIndex: Int = -1): String {
             val digest = MessageDigest.getInstance("SHA-256")
+            val length = ByteBuffer.allocate(Int.SIZE_BYTES)
             fun add(bytes: ByteArray) {
-                digest.update(ByteBuffer.allocate(4).putInt(bytes.size).array())
+                digest.update(length.putInt(0, bytes.size).array())
                 digest.update(bytes)
             }
             add(subscriptionId.toString().toByteArray(Charsets.UTF_8))

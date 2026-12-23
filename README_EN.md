@@ -96,7 +96,9 @@ These are implementation details, not measured power or frame-rate claims. Evalu
 
 Once Qingniao holds the default SMS role, Android can start its native receiver while the interface is closed or after the system reclaims the process. The receiver saves messages to the system inbox before posting alerts subject to Android notification permissions, channels and app preferences. With the default role held, `SMS_RECEIVED` also uses the same persistence and deduplication path. Reopen Qingniao after a force stop from system settings to resume receiving messages. After a reboot, regular SMS delivery depends on the device completing its first unlock. [SMS delivery and verification](docs/reliability-and-performance.md)
 
-On OnePlus / ColorOS devices, Settings → Device diagnostics shows the default SMS role, Android’s current default SMS app and whether the installed package exposes the required messaging components. The same screen can launch the system role request.
+On OnePlus devices running ColorOS or OxygenOS, Settings → Device diagnostics can request the default SMS role and shows which app Android currently uses. It also links to app notification permissions, individual SIM channels and background settings. If multiple SMS notification channels exist, you can choose which one to test.
+
+Qingniao uses the Android SMS role and app sandbox on rooted devices as well. Android can start the native receiver after Qingniao is swiped from Recents. On devices that treat the swipe as a force stop, reopen Qingniao to resume delivery.
 
 ## Project structure
 
