@@ -2,6 +2,7 @@ package com.blue.qingniao
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -16,11 +17,14 @@ import java.util.concurrent.TimeUnit
 internal object AppUpdates {
     val executor = ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS, LinkedBlockingQueue<Runnable>())
     private data class Release(
-        val versionName: String, val versionCode: Long, val size: Long,
-        val sha256: String, val apkUrl: String, val pageUrl: String, val notes: String,
+        val versionName: String, val versionCode: Long, val buildNumber: Long?,
+        val download: AppUpdateManifest.Download, val pageUrl: String, val notes: String,
     ) {
+        val size get() = download.size
+        val sha256 get() = download.sha256
         fun fields() = mapOf(
             "versionName" to versionName, "versionCode" to versionCode,
+            "buildNumber" to buildNumber, "architecture" to download.target.label,
             "size" to size, "pageUrl" to pageUrl, "notes" to notes,
         )
     }
@@ -39,6 +43,7 @@ internal object AppUpdates {
         return mapOf(
             "versionName" to installed.versionName.orEmpty(),
             "versionCode" to installed.longVersionCode,
+            "buildNumber" to BuildConfig.FLUTTER_BUILD_NUMBER,
             "phase" to phase, "received" to received, "lastChecked" to lastChecked,
             "error" to failure, "release" to release?.fields(),
             "canInstall" to context.packageManager.canRequestPackageInstalls(),
@@ -93,22 +98,13 @@ internal object AppUpdates {
         require(AppUpdatePolicy.releaseAsset(manifestUrl, tag, "update.json"))
         val connection = open(manifestUrl)
         val manifest = try { readJson(connection) } finally { connection.disconnect() }
-        require(integer(manifest, "schemaVersion") == 1L)
         val version = manifest.getString("versionName")
-        require(version.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+")))
         require(tag == "v$version")
-        val code = integer(manifest, "versionCode")
-        require(code in 1..2_100_000_000L)
-        val size = integer(manifest, "size")
-        require(size in 1..AppUpdatePolicy.MAX_APK_BYTES)
-        val sha256 = manifest.getString("sha256")
-        require(AppUpdatePolicy.validDigest(sha256))
-        require(manifest.getString("apkName") == "qingniao-release.apk")
-        val apk = asset("qingniao-release.apk")
-        require(apk.getLong("size") == size)
-        val apkUrl = apk.getString("browser_download_url")
-        require(AppUpdatePolicy.releaseAsset(apkUrl, tag, "qingniao-release.apk"))
-        return Release(version, code, size, sha256, apkUrl,
+        val download = AppUpdateManifest.select(manifest, Build.SUPPORTED_ABIS, ::asset)
+        val buildNumber = if (manifest.has("buildNumber")) {
+            AppUpdateManifest.integer(manifest, "buildNumber").also { require(it in 1..2_100_000_000L) }
+        } else null
+        return Release(version, AppUpdateManifest.integer(manifest, "versionCode"), buildNumber, download,
             "https://github.com/${AppUpdatePolicy.REPOSITORY}/releases/tag/v$version",
             raw.optString("body").take(12_000))
     }
@@ -129,7 +125,7 @@ internal object AppUpdates {
                 part = downloadFile
                 val digest = MessageDigest.getInstance("SHA-256")
                 val started = System.nanoTime()
-                open(candidate.apkUrl).let { connection ->
+                open(candidate.download.url).let { connection ->
                     try {
                         require(connection.responseCode == HttpURLConnection.HTTP_OK)
                         val declared = connection.contentLengthLong
@@ -181,12 +177,6 @@ internal object AppUpdates {
         synchronized(this) { readyDigest = null; phase = "error"; failure = "download_failed"; received = 0 }
     }
 
-    private fun integer(value: JSONObject, key: String): Long = when (val number = value.get(key)) {
-        is Int -> number.toLong()
-        is Long -> number
-        else -> throw IllegalArgumentException("Expected integer $key")
-    }
-
     /** Re-check the complete private file immediately before granting the installer access. */
     fun verifiedInstallerFile(context: Context): File {
         val candidate = synchronized(this) {
@@ -223,6 +213,7 @@ internal object AppUpdates {
         val installedSigners = requireNotNull(installed.signingInfo).apkContentsSigners.map { hex(it.toByteArray()) }.toSet()
         val downloadedSigners = requireNotNull(archive.signingInfo).apkContentsSigners.map { hex(it.toByteArray()) }.toSet()
         require(installedSigners.isNotEmpty() && installedSigners == downloadedSigners)
+        candidate.download.target.verifyLibraries(file)
     }
 
     private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }

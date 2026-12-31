@@ -36,9 +36,12 @@ android {
         applicationId = if (benchmarkBuild) "com.blue.qingniao.benchmark" else "com.blue.qingniao"
         minSdk = 31
         targetSdk = flutter.targetSdkVersion
-        versionCode = flutter.versionCode
+        versionCode = providers.gradleProperty("qingniao.versionCode").get().toInt()
         versionName = flutter.versionName
+        buildConfigField("int", "FLUTTER_BUILD_NUMBER", flutter.versionCode.toString())
     }
+
+    buildFeatures { buildConfig = true }
 
     signingConfigs {
         if (hasReleaseCredentials) {
@@ -62,6 +65,11 @@ kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
+}
+
+// Let AGP sign all standalone APKs in the same invocation, including the legacy universal download.
+androidComponents.finalizeDsl { extension ->
+    if (extension.splits.abi.isEnable) extension.splits.abi.isUniversalApk = true
 }
 
 flutter {

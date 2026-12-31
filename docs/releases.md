@@ -7,16 +7,16 @@
 | 操作 / 输入 | 结果 |
 | --- | --- |
 | PR、推送 `main` / `master`，或手动运行且 `production=false`、`release_tag` 留空 | Debug 验证产物；不生成 `update.json`，不创建 Release |
-| 手动运行，`production=true`、`release_tag` 留空 | 生产签名 universal APK 与 `update.json`，仅上传 Actions artifact |
-| 手动运行，`production=true`、`release_tag=v0.1.4` | 检出已有标签、核验版本并创建 Release 草稿 |
+| 手动运行，`production=true`、`release_tag` 留空 | 按所选提交生成三个生产签名 APK 与 `update.json`，仅上传 Actions artifact |
+| 手动运行，`production=true`、填写未发布的稳定版标签 | 检出已有标签、核验版本并创建 Release 草稿 |
 | `release_tag` 非空但 `production=false` | 立即失败，不能用 Debug APK 创建 Release |
 | 推送 Git 标签 | 不触发发布；需要维护者手动运行工作流 |
 
-当前源码版本为 **`0.1.4+4011`**，Android 清单使用 `versionName=0.1.4` 和 `versionCode=4011`。发布对应标签为 **`v0.1.4`**。工作流只接受形如 `v<major>.<minor>.<patch>` 的稳定版标签，从该标签的 `pubspec.yaml` 读取版本名和构建号，构建后再与 APK 清单逐项核对。
+当前 Flutter 版本为 **`0.1.4+1`**，两个 Rust crate 和 Flutter 的本地 Rust 插件均为 **`0.1.4`**。Android 的 `versionName=0.1.4`，`versionCode=4012` 由 [`android/gradle.properties`](../android/gradle.properties) 独立维护。Flutter 的 `+1` 显示在应用更新页。每次正式发版都要增加 Android 版本码，三个 APK 必须一致。`force-version-code-ignoring-abi=true` 关闭 Flutter 的分架构版本偏移。生产任务在编译前对照 Latest 的 `update.json` 检查版本能否升级。
 
-旧版按 ABI 分包曾使用架构偏移，已核对的 arm64 设备上 0.1.1 的实际 `versionCode` 为 2008，历史 x86_64 APK 的版本代码进入了 4000 段。0.1.2 的统一包使用 4009，0.1.3 使用 4010，0.1.4 使用 4011。后续发布需要高于所有已分发 APK 的实际版本代码。发布器与更新器接受 **`1..2100000000`**，Android 侧以 `longVersionCode` 读取已安装版本。
+历史 x86_64 分包曾使用 4000 段版本码。0.1.2 的统一包使用 4009，0.1.3 使用 4010，0.1.4 首次发布使用 4011。0.1.4 的三包构建使用 4012。Android 侧以 `longVersionCode` 读取已安装版本，支持 **`1..2100000000`**。
 
-已有标签固定其源码；工作区未提交改动及之后的提交不会被旧标签包含。工作流从运行该工作流的提交（`github.workflow_sha`）单独检出 `tool` 目录作发布验证，所以旧标签也能使用新校验，但应用仍严格由标签源码构建。若旧版 APK 不含在线更新器，用户需先手动安装同签名的正式 APK。创建每版标签前应提交该版完整改动，不应移动已发布标签。
+稳定版的 Release 标签为 `v<major>.<minor>.<patch>`。既有客户端按标签精确识别更新。同版本追加构建时保留原始 Git 标签，用单独的源码标签（本次为 `v0.1.4+1`）和 `source-commit.txt` 标明生产 APK 的准确来源。原 `v0.1.4` 源码标签对应 4011。工作流独立检出 `github.workflow_sha` 下的发布工具，记录在 `delivery-tools-commit.txt`。
 
 ## GitHub Actions secrets
 
@@ -36,10 +36,13 @@
 
 ## 发布产物与检查
 
-正式更新的同一个 Release 必须包含下面两个名称固定的附件：
+一次 `--split-per-abi` 构建由 Gradle 同时生成独立安装包和通用包。发布以下三个生产签名 APK，并用 [`tool/generate_release_metadata.py`](../tool/generate_release_metadata.py) 生成同一份 UTF-8 `update.json`。
 
-- **`qingniao-release.apk`**：生产证书签名的 universal APK，包含 `arm64-v8a`、`armeabi-v7a`、`x86_64` 三个 ABI 的 Flutter 与 Rust 原生库；不能用 split APK、AAB、Debug 或 Profile 代替。
-- **`update.json`**：UTF-8 JSON，由 [`tool/generate_release_metadata.py`](../tool/generate_release_metadata.py) 从已经签名并验证的 APK 生成。
+| 适用系统 | Release 文件 | 原生库 ABI |
+| --- | --- | --- |
+| ARMv7，32 位 ARM Android | `qingniao-armv7.apk` | `armeabi-v7a` |
+| ARMv8，64 位 ARM Android | `qingniao-armv8.apk` | `arm64-v8a` |
+| Universal，兼容旧版和 x86_64 | `qingniao-release.apk` | `armeabi-v7a`、`arm64-v8a`、`x86_64` |
 
 元数据的字段契约如下，不另行加入任意 APK 下载 URL：
 
@@ -47,12 +50,14 @@
 | --- | --- |
 | `schemaVersion` | 整数 `1` |
 | `versionName` | `pubspec.yaml` 的 `+` 前部分，当前为 `"0.1.4"` |
-| `versionCode` | JSON 正整数，当前支持 `1..2100000000`，与最终 APK 的 `longVersionCode` 一致，当前为 `4011` |
+| `versionCode` | Android 安装及升级的版本码，当前为 `4012` |
+| `buildNumber` | Flutter 构建号，当前为 `1`，兼容缺少该字段的旧清单 |
+| `variants` | `armeabi-v7a`、`arm64-v8a` 两个条目，各含独立的 `apkName`、`sha256` 和 `size` |
 | `apkName` | 固定 `"qingniao-release.apk"` |
 | `sha256` | 实际附件完整字节的 SHA-256，64 位小写十六进制 |
 | `size` | 实际附件大小，正整数字节数，不超过更新器的 256 MiB 下载上限 |
 
-生成器调用 SDK `apkanalyzer manifest print` 和 `apksigner verify --verbose --print-certs`，检查包名 `com.blue.qingniao`、非 split、非 debuggable、非 testOnly、版本、APK v2/v3 签名和唯一生产签名者。即使传入匹配的指纹，`Android Debug` 证书也会被拒绝。它检查三个 ABI 的原生库、ZIP 重复项，再读取整个 APK 计算大小和散列。`update.json` 仅在全部通过后写入，失败会删除上一次残留的元数据。
+生成器逐包执行 `apkanalyzer manifest print` 和 `apksigner verify --verbose --print-certs`，核对 `com.blue.qingniao`、独立安装能力、版本、APK v2/v3 签名、生产证书、ZIP 重复项和各自的原生库集合，拒绝 debug 或 testOnly 包。每包都有独立的 SHA-256、大小、签名与原生库报告。任一校验失败都不会生成 `update.json`。
 
 工作流同时保留 `SHA256SUMS`、`signature.txt`、`source-commit.txt`、`delivery-tools-commit.txt`、Flutter / Rust 版本和 `native-pages.json`。原生页大小及 ZIP 对齐检查继续执行；这不代替在 16 KB 页大小设备上的运行验证。重新运行创建 Release 时，若同名 Release 已存在，`gh release create` 会失败，不覆盖已发布附件。
 
@@ -66,13 +71,13 @@ GitHub 不可达、限流或正式 Release 缺少有效附件时会显示检查�
 
 ## 从草稿启用在线更新
 
-1. 先将本工作流和发布工具提交到要运行的维护分支。确认目标标签已存在于远端且源码是预期版本；工作流不创建或推送标签。
-2. 在 Actions 的 **Android delivery → Run workflow** 选择维护分支，填写已存在的 `release_tag`（例如 `v0.1.4`），勾选 `production`。
+1. 提交该版本的全部源码和发布工具，确认目标标签已经推送并指向通过 CI 的提交。工作流不会移动标签。
+2. 在 Actions 的 **Android delivery → Run workflow** 选择维护分支，填写尚未创建 Release 的稳定版 `release_tag`，勾选 `production`。
 3. 工作流通过后，在 Releases 打开生成的草稿。核对两个必需附件、版本、源提交、生产证书指纹和散列；补充变更说明，并在目标设备验证安装、升级和主要功能。
 4. 维护者确认后，将草稿发布为**非 prerelease 的正式 Release**，并设为 **Latest**。只有完成这一步才对在线更新可见。
 5. 检查 [GitHub latest API](https://api.github.com/repos/blueokanna/qingniao/releases/latest) 返回该 Release，`draft=false`、`prerelease=false` 且 `assets` 包含上述两个附件。
 
-应用使用 `GET https://api.github.com/repos/blueokanna/qingniao/releases/latest`，只接受正式、非草稿、非预发布版本，从该 Release 的 `update.json` 获取元数据，再下载**同一个 Release**里的 `qingniao-release.apk`，核对大小和 SHA-256。草稿、预发布、只有 Actions artifact、缺少附件或尚无正式 Release（API 返回 404）都不能当作可用更新。元数据依赖官方仓库与 HTTPS 信任链，APK 最终仍须通过 Android 安装时的签名及版本检查。
+旧版客户端读取顶层通用包信息。新版以 `Build.SUPPORTED_ABIS` 首选 ABI 匹配 `variants`，没有相应条目时使用通用包。对于已声明的分包，文件名、Release 标签、附件大小、校验值或实际 ABI 不符都会中止更新。下载链接只来自同一正式 Release，安装前再次验证完整性、签名、版本和原生库。用户仍需在系统安装器确认。
 
 同签名与更高版本代码是覆盖升级的前提。更新器要求下载 APK 与当前安装包的 signer 集合完全一致，当前不支持签名轮换或历史签名 lineage。已安装 Debug / Profile 开发签名的应用，不能把正式 APK 当作同签名更新；不要通过清除用户数据或伪装签名解决此问题。生产密钥丢失或更换属于单独的签名迁移任务。
 
@@ -85,17 +90,19 @@ python -m unittest discover -s tool/tests -p 'test_release_metadata.py' -v
 python tool/generate_release_metadata.py version --pubspec pubspec.yaml --tag v0.1.4
 ```
 
-对已有正式 universal APK，可先复制为 `build/delivery/qingniao-release.apk`，设置真实 `QINGNIAO_SIGNING_CERT_SHA256`，再检查并生成元数据（路径按本机 SDK 调整）：
+将三个正式 APK 按上表放入 `build/delivery`，设置真实 `QINGNIAO_SIGNING_CERT_SHA256` 后，可按以下方式验证并生成元数据。
 
 ```powershell
 python tool/generate_release_metadata.py create `
   --pubspec pubspec.yaml --tag v0.1.4 `
   --apk build/delivery/qingniao-release.apk `
+  --armv7 build/delivery/qingniao-armv7.apk `
+  --armv8 build/delivery/qingniao-armv8.apk `
   --apkanalyzer "$env:ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer.bat" `
   --apksigner "$env:ANDROID_HOME/build-tools/36.0.0/apksigner.bat" `
   --output build/delivery/update.json
 ```
 
-该命令检查现有 APK，不负责构建或签名。实际本地开发验证建议使用 `flutter build apk --debug` 或 `flutter build apk --profile`；正式构建继续使用 [`tool/build-release.ps1`](../tool/build-release.ps1) 与已有生产凭据，不带 `-SplitAbi` / `-Bundle` 才是在线更新所需的 universal APK。不要并行执行会重写插件注册文件的测试与正式构建。
+本机正式构建可使用 [`tool/build-release.ps1 -SplitAbi`](../tool/build-release.ps1) 与已有生产凭据。`app-release.apk` 是通用包，另两个 Flutter 文件名分别包含 `armeabi-v7a` 和 `arm64-v8a`。避免同时运行会重写插件注册文件的测试与正式构建。
 
 CI 固定 Flutter `3.47.9`（提交 `c197ca5199e9ee5661e865596c9c07294dfab51c`）、Dart `3.13.7`、Rust `1.99.1`、JDK `17`、Android build-tools `36.0.0` 和 NDK `28.2.13676358`。这些是工作流配置值；CI 会核验 SDK 身份和实际版本，本地检查不代表完整远端工作流或生产发布已成功。Flutter SDK 固定 `material_color_utilities 0.13.0`，应用约束与锁文件保持兼容。

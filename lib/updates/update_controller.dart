@@ -8,6 +8,8 @@ class UpdateRelease {
   const UpdateRelease({
     required this.versionName,
     required this.versionCode,
+    this.buildNumber,
+    this.architecture = 'Universal',
     required this.size,
     required this.pageUrl,
     required this.notes,
@@ -15,6 +17,10 @@ class UpdateRelease {
 
   final String versionName;
   final int versionCode;
+  final int? buildNumber;
+  final String architecture;
+  String get displayVersion =>
+      buildNumber == null ? versionName : '$versionName+$buildNumber';
   final int size;
   final String pageUrl;
   final String notes;
@@ -22,6 +28,8 @@ class UpdateRelease {
   factory UpdateRelease.fromMap(Map<dynamic, dynamic> value) => UpdateRelease(
     versionName: value['versionName'] as String,
     versionCode: (value['versionCode'] as num).toInt(),
+    buildNumber: (value['buildNumber'] as num?)?.toInt(),
+    architecture: value['architecture'] as String? ?? 'Universal',
     size: (value['size'] as num).toInt(),
     pageUrl: value['pageUrl'] as String,
     notes: value['notes'] as String? ?? '',
@@ -37,6 +45,9 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
   final MessageRepository repository;
   String versionName = '';
   int versionCode = 0;
+  int? buildNumber;
+  String get displayVersion =>
+      buildNumber == null ? versionName : '$versionName+$buildNumber';
   String phase = 'idle';
   int received = 0;
   DateTime? lastChecked;
@@ -184,6 +195,7 @@ class UpdateController extends ChangeNotifier with WidgetsBindingObserver {
   void _apply(Map<dynamic, dynamic> value) {
     versionName = value['versionName'] as String? ?? '';
     versionCode = (value['versionCode'] as num?)?.toInt() ?? 0;
+    buildNumber = (value['buildNumber'] as num?)?.toInt();
     phase = value['phase'] as String? ?? 'idle';
     received = (value['received'] as num?)?.toInt() ?? 0;
     final checked = (value['lastChecked'] as num?)?.toInt() ?? 0;

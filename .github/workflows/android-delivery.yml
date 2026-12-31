@@ -21,7 +21,7 @@ permissions:
 
 # Tag pushes do not publish releases. A maintainer reviews and publishes the draft.
 concurrency:
-  group: android-delivery-${{ inputs.release_tag || github.ref }}
+  group: android-delivery-${{ inputs.production && 'production' || 'ci' }}-${{ inputs.release_tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -37,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: ${{ inputs.release_tag || github.ref }}
+          ref: ${{ inputs.release_tag || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       # Existing source tags may predate release verification tooling. Use the
@@ -54,14 +54,23 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
           PRODUCTION: ${{ inputs.production || false }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          args=(version --pubspec pubspec.yaml --github-output "$GITHUB_OUTPUT")
+          args=(version --pubspec pubspec.yaml --github-output "$GITHUB_OUTPUT" --check-project)
           if [[ -n "$RELEASE_TAG" ]]; then
             if [[ "$PRODUCTION" != 'true' ]]; then
               echo '::error::A Release draft requires production signing; debug APKs cannot be releases.'
               exit 1
             fi
             args+=(--tag "$RELEASE_TAG")
+          fi
+          if [[ "$PRODUCTION" == 'true' ]]; then
+            latest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
+            if [[ -n "$latest" ]]; then
+              gh release download --pattern update.json --output "$RUNNER_TEMP/previous-update.json"
+              args+=(--previous-update "$RUNNER_TEMP/previous-update.json")
+            fi
           fi
           python3 .delivery-tools/tool/generate_release_metadata.py "${args[@]}"
           if [[ -n "$RELEASE_TAG" ]]; then
@@ -122,7 +131,10 @@ jobs:
           python3 tool/check_sms_contract.py
           python3 -m unittest discover -s .delivery-tools/tool/tests -p 'test_*.py'
           flutter analyze
-          flutter test
+          cargo build --locked --manifest-path rust/Cargo.toml --lib
+          export QINGNIAO_RUST_TEST_LIBRARY="$GITHUB_WORKSPACE/rust/target/debug/librust_lib_qingniao.so"
+          test -s "$QINGNIAO_RUST_TEST_LIBRARY"
+          flutter test --no-pub
           cargo test --locked --manifest-path rust/Cargo.toml
           cargo test --locked --manifest-path server-rs/Cargo.toml
       - name: Prepare production key
@@ -139,27 +151,38 @@ jobs:
         env:
           PRODUCTION: ${{ inputs.production || false }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
-          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
           QINGNIAO_KEYSTORE_PATH: ${{ runner.temp }}/qingniao-release.jks
           QINGNIAO_STORE_PASSWORD: ${{ inputs.production && secrets.ANDROID_STORE_PASSWORD || '' }}
           QINGNIAO_KEY_ALIAS: ${{ inputs.production && secrets.ANDROID_KEY_ALIAS || '' }}
           QINGNIAO_KEY_PASSWORD: ${{ inputs.production && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
+          flags=()
           if [[ "$PRODUCTION" == 'true' ]]; then
             mode=release
+            flags+=(--split-per-abi)
             # Match tool/build-release.ps1: tests can leave a dev-only registrant.
             rm -f android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
           else
             mode=debug
           fi
-          flutter build apk --"$mode" --build-name "$VERSION_NAME" --build-number "$VERSION_CODE" --target-platform android-arm,android-arm64,android-x64
-          python3 .delivery-tools/tool/verify_android_pages.py "build/app/outputs/flutter-apk/app-$mode.apk" --report build/native-pages.json
-          (cd android && chmod +x gradlew && ./gradlew testDebugUnitTest lintDebug --no-daemon)
+          flutter build apk --"$mode" --build-name "$VERSION_NAME" --build-number "$BUILD_NUMBER" --target-platform android-arm,android-arm64,android-x64 "${flags[@]}"
           mkdir -p build/delivery
-          cp build/native-pages.json build/delivery/native-pages.json
-          cp "build/app/outputs/flutter-apk/app-$mode.apk" "build/delivery/qingniao-$mode.apk"
-          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "build/delivery/qingniao-$mode.apk"
+          apk_dir=build/app/outputs/flutter-apk
+          cp "$apk_dir/app-$mode.apk" "build/delivery/qingniao-$mode.apk"
+          pages=.delivery-tools/tool/verify_android_pages.py
+          python3 "$pages" "build/delivery/qingniao-$mode.apk" --report build/delivery/native-pages.json
+          if [[ "$PRODUCTION" == 'true' ]]; then
+            cp "$apk_dir/app-armeabi-v7a-release.apk" build/delivery/qingniao-armv7.apk
+            cp "$apk_dir/app-arm64-v8a-release.apk" build/delivery/qingniao-armv8.apk
+            python3 "$pages" build/delivery/qingniao-armv7.apk --abi armeabi-v7a --report build/delivery/native-pages-armv7.json
+            python3 "$pages" build/delivery/qingniao-armv8.apk --abi arm64-v8a --report build/delivery/native-pages-armv8.json
+          fi
+          for apk in build/delivery/*.apk; do
+            "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
+          done
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "build/delivery/qingniao-$mode.apk" > build/delivery/signature.txt
+          (cd android && chmod +x gradlew && ./gradlew testDebugUnitTest lintDebug --no-daemon)
           git rev-parse HEAD > build/delivery/source-commit.txt
           git -C .delivery-tools rev-parse HEAD > build/delivery/delivery-tools-commit.txt
           flutter --version --machine > build/delivery/flutter-version.json
@@ -175,6 +198,8 @@ jobs:
           python3 .delivery-tools/tool/generate_release_metadata.py create \
             --pubspec pubspec.yaml --tag "$RELEASE_TAG" \
             --apk build/delivery/qingniao-release.apk \
+            --armv7 build/delivery/qingniao-armv7.apk \
+            --armv8 build/delivery/qingniao-armv8.apk \
             --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" \
             --apksigner "$ANDROID_HOME/build-tools/36.0.0/apksigner" \
             --output build/delivery/update.json \
@@ -185,18 +210,18 @@ jobs:
         run: rm -f -- "$RUNNER_TEMP/qingniao-release.jks"
       - name: Preserve validation reports
         if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qingniao-validation-reports
           path: |
             build/app/reports/
             build/app/test-results/
             build/reports/
-            build/native-pages.json
+            build/delivery/native-pages*.json
             build/verification/ci-flutter-version.json
           if-no-files-found: ignore
           retention-days: 14
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qingniao-android
           path: build/delivery/
@@ -222,9 +247,14 @@ jobs:
           [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           gh run download "$RUN_ID" --name qingniao-android --dir delivery
           test -s delivery/qingniao-release.apk
+          test -s delivery/qingniao-armv7.apk
+          test -s delivery/qingniao-armv8.apk
           test -s delivery/update.json
           (cd delivery && sha256sum --check SHA256SUMS)
           # create fails if the release already exists; never overwrite published assets.
-          gh release create "$RELEASE_TAG" delivery/* --draft --verify-tag \
+          gh release create "$RELEASE_TAG" --draft --verify-tag \
+            'delivery/qingniao-release.apk#Universal · qingniao-release.apk' \
+            'delivery/qingniao-armv7.apk#ARMv7 · 32-bit' 'delivery/qingniao-armv8.apk#ARMv8 · 64-bit' \
+            delivery/*.json delivery/*.txt delivery/SHA256SUMS \
             --title "青鸟短信 $RELEASE_TAG" \
-            --notes 'Production-signed universal Android APK and update.json are attached with verification reports. Review docs/releases.md, test the APK, then publish this draft as a stable release and mark it latest to enable in-app updates.'
+            --notes 'Android 12 及以上可用。64 位 ARM 设备选择 ARMv8，32 位 ARM 设备选择 ARMv7。若不确定，请选择 Universal。也可以在青鸟的「设置 → 关于 → 应用更新」中检查更新。'

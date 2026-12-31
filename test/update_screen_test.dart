@@ -18,6 +18,7 @@ class _UpdateScreenRepository extends MessageRepository {
     return <dynamic, dynamic>{
       'versionName': '0.1.1',
       'versionCode': 1,
+      'buildNumber': 1,
       'phase': phase,
       'canInstall': false,
       'error': error,
@@ -25,6 +26,8 @@ class _UpdateScreenRepository extends MessageRepository {
       'release': {
         'versionName': '0.1.2',
         'versionCode': 2,
+        'buildNumber': 2,
+        'architecture': 'ARMv8',
         'size': 8192,
         'pageUrl': 'https://github.com/blueokanna/qingniao/releases/tag/v0.1.2',
         'notes': 'Bug fixes and interface refinements.',
@@ -69,9 +72,11 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(
-            find.text(tr('Update available: {p0}', ['0.1.2'])),
+            find.text(tr('Update available: {p0}', ['0.1.2+2'])),
             findsOneWidget,
           );
+          expect(find.textContaining('0.1.1+1'), findsOneWidget);
+          expect(find.textContaining('ARMv8'), findsOneWidget);
           final download = find.text(tr('Download update'));
           await tester.ensureVisible(download);
           await tester.pumpAndSettle();

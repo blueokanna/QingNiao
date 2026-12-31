@@ -1,6 +1,38 @@
 package com.blue.qingniao
 
+import java.io.File
 import java.net.URI
+import java.util.zip.ZipFile
+
+internal enum class UpdatePackage(val abi: String?, val fileName: String, val label: String) {
+    UNIVERSAL(null, "qingniao-release.apk", "Universal"),
+    ARMV7("armeabi-v7a", "qingniao-armv7.apk", "ARMv7"),
+    ARMV8("arm64-v8a", "qingniao-armv8.apk", "ARMv8");
+
+    companion object {
+        // Prefer the first Android ABI. A secondary ARM ABI may be emulated on x86.
+        fun preferred(abis: Array<String>): UpdatePackage = when (abis.firstOrNull()) {
+            ARMV8.abi -> ARMV8
+            ARMV7.abi -> ARMV7
+            else -> UNIVERSAL
+        }
+    }
+
+    fun verifyLibraries(apk: File) {
+        val expected = abi?.let { setOf(it) } ?: setOf("armeabi-v7a", "arm64-v8a", "x86_64")
+        ZipFile(apk).use { zip ->
+            val actual = zip.entries().asSequence().map { it.name }
+                .filter { it.startsWith("lib/") && it.endsWith(".so") }
+                .map { it.substringAfter("lib/").substringBefore('/') }.toSet()
+            require(actual == expected)
+            for (arch in expected) {
+                for (lib in listOf("libapp.so", "libflutter.so", "librust_lib_qingniao.so")) {
+                    require((zip.getEntry("lib/$arch/$lib")?.size ?: 0L) > 0)
+                }
+            }
+        }
+    }
+}
 
 /** Restricts metadata and download redirects to the project's GitHub release infrastructure. */
 internal object AppUpdatePolicy {
@@ -9,12 +41,13 @@ internal object AppUpdatePolicy {
     const val MAX_APK_BYTES = 256L * 1024 * 1024
     const val MAX_METADATA_BYTES = 1024 * 1024
 
-    private val assetPath = Regex("/(?i:$REPOSITORY)/releases/download/(v[0-9]+\\.[0-9]+\\.[0-9]+)/(update\\.json|qingniao-release\\.apk)")
+    private val assetPath = Regex("/(?i:$REPOSITORY)/releases/download/(v[0-9]+\\.[0-9]+\\.[0-9]+)/([^/]+)")
+    private val assetNames = UpdatePackage.entries.map { it.fileName } + "update.json"
 
     fun releaseAsset(raw: String, tag: String? = null, name: String? = null): Boolean = runCatching {
         val uri = URI(raw)
         val match = assetPath.matchEntire(uri.rawPath) ?: return false
-        secure(uri) && uri.host == "github.com" &&
+        secure(uri) && uri.host == "github.com" && match.groupValues[2] in assetNames &&
             (tag == null || match.groupValues[1] == tag) &&
             (name == null || match.groupValues[2] == name) &&
             uri.rawQuery == null && uri.rawFragment == null

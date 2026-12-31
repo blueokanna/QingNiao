@@ -83,6 +83,64 @@ class ReleaseMetadataTest(unittest.TestCase):
         self.pubspec.write_text("version: '0.1.1+1' # release\n", encoding="utf-8")
         self.assertEqual(RELEASE.read_version(self.pubspec), ("0.1.1", 1))
 
+    def test_android_upgrade_code_is_independent_of_flutter_build(self):
+        self.assertEqual(RELEASE.android_version_code(self.pubspec, 4011), 4011)
+        directory = self.root / 'android'
+        directory.mkdir()
+        config = directory / 'gradle.properties'
+        config.write_text('qingniao.versionCode=4012\n', encoding='utf-8')
+        self.assertEqual(RELEASE.android_version_code(self.pubspec, 1), 4012)
+        previous = {'versionName': '0.1.4', 'versionCode': 4011}
+        RELEASE.check_upgrade(previous, '0.1.4', 4012)
+        for name, code in [('0.1.3', 4012), ('0.1.4', 1), ('0.1.5', 4011)]:
+            with self.subTest(name=name, code=code), self.assertRaises(ValueError):
+                RELEASE.check_upgrade(previous, name, code)
+        for bad in ('1.0', '0', '2100000001', '1\nqingniao.versionCode=2'):
+            config.write_text('qingniao.versionCode=' + bad, encoding='utf-8')
+            with self.assertRaises(ValueError):
+                RELEASE.android_version_code(self.pubspec, 1)
+
+    def test_three_signed_apks_share_one_version_and_legacy_manifest(self):
+        output = self.root / 'update.json'
+        args = self.cli_arguments(output)
+        for abi, name in RELEASE.VARIANTS.items():
+            apk = self.root / name
+            with zipfile.ZipFile(self.apk) as src, zipfile.ZipFile(apk, 'w') as dest:
+                for f in src.namelist():
+                    if f.startswith(f'lib/{abi}/'):
+                        dest.writestr(f, src.read(f))
+            args.extend(['--armv7' if abi == 'armeabi-v7a' else '--armv8', str(apk)])
+        with mock.patch('sys.argv', args), \
+                mock.patch.dict(os.environ, {'QINGNIAO_SIGNING_CERT_SHA256': CERTIFICATE}), \
+                mock.patch.object(RELEASE, 'run_tool', side_effect=[MANIFEST, SIGNATURE] * 3):
+            RELEASE.main()
+        data = json.loads(output.read_bytes())
+        self.assertEqual(data.pop('buildNumber'), 1)
+        variants = data.pop('variants')
+        self.assertEqual(data, self.generate())
+        self.assertEqual(set(variants), set(RELEASE.VARIANTS))
+        for abi, entry in variants.items():
+            apk = self.root / RELEASE.VARIANTS[abi]
+            self.assertEqual(entry, {'apkName': apk.name, 'size': apk.stat().st_size,
+                                     'sha256': hashlib.sha256(apk.read_bytes()).hexdigest()})
+        for wrong in ([MANIFEST, SIGNATURE.replace(CERTIFICATE, '01' * 32)],
+                      [MANIFEST.replace('versionCode="1"', 'versionCode="2"'), SIGNATURE]):
+            with mock.patch('sys.argv', args), \
+                    mock.patch.dict(os.environ, {'QINGNIAO_SIGNING_CERT_SHA256': CERTIFICATE}), \
+                    mock.patch.object(RELEASE, 'run_tool', side_effect=[MANIFEST, SIGNATURE] * 2 + wrong), \
+                    self.assertRaises(SystemExit):
+                RELEASE.main()
+            self.assertFalse(output.exists())
+
+    def test_arm_filename_cannot_hide_the_wrong_libraries(self):
+        for abi, name in RELEASE.VARIANTS.items():
+            apk = self.root / name
+            apk.write_bytes(self.apk.read_bytes())
+            with self.assertRaisesRegex(ValueError, 'Unexpected native ABIs'):
+                self.generate(apk=apk, abi=abi)
+            with self.assertRaisesRegex(ValueError, 'must be named'):
+                self.generate(abi=abi)
+
     def test_supported_android_version_code_boundary(self):
         code = 2_100_000_000
         self.pubspec.write_text(f"version: 0.1.1+{code}\n", encoding="utf-8")

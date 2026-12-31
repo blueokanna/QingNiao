@@ -58,7 +58,7 @@ class _QingniaoAppState extends State<QingniaoApp>
       _announcedUpdate = release.versionCode;
       messenger.showSnackBar(
         SnackBar(
-          content: Text(tr('Update available: {p0}', [release.versionName])),
+          content: Text(tr('Update available: {p0}', [release.displayVersion])),
           action: SnackBarAction(
             label: tr('View update'),
             onPressed: () {

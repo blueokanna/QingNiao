@@ -14,7 +14,7 @@
 | --- | --- |
 | 支持平台 | Android 12 及以上（API 31+） |
 | 应用包名 | `com.blue.qingniao` |
-| 当前源码版本 | **0.1.4** · `pubspec.yaml` 默认 versionCode **4011** |
+| 当前源码版本 | Flutter **0.1.4+1** · Rust **0.1.4** · Android versionCode **4012** |
 | 技术栈 | Flutter / Dart · Kotlin · Rust |
 | 设计 | Material 3 组件、Expressive 形状与 Aurora 动效 |
 | 许可证 | [PolyForm Small Business License 1.0.0](LICENSE) |
@@ -90,7 +90,7 @@ Flutter `FragmentProgram` 在 GPU 上合成背景与星点。亮度以 64–160 
 
 ## 开始使用
 
-1. 安装与设备架构匹配的 APK。升级已有安装时，必须使用相同签名证书和更高的版本代码。
+1. 从 [GitHub Releases](https://github.com/blueokanna/QingNiao/releases/latest) 下载正式包。64 位 ARM 系统选 [ARMv8](https://github.com/blueokanna/QingNiao/releases/latest/download/qingniao-armv8.apk)，32 位 ARM 系统选 [ARMv7](https://github.com/blueokanna/QingNiao/releases/latest/download/qingniao-armv7.apk)，x86_64 或不确定架构时选 [Universal](https://github.com/blueokanna/QingNiao/releases/latest/download/qingniao-release.apk)。应用内更新会按系统支持的架构选包。升级需要相同签名和更高的 Android 版本码。
 2. 打开青鸟，点「设为默认短信应用」，在 Android 弹窗中选择青鸟并确认。若系统没有弹窗，点「打开系统默认应用设置」，进入「短信应用」选择青鸟。按需授予短信、联系人及通知权限。
 3. 在设置中选择 SIM、通知和外观偏好；仅在需要跨设备同步时配置联网功能。
 

@@ -14,7 +14,7 @@ Qingniao combines a Flutter Material 3 Expressive interface, Kotlin integration 
 | --- | --- |
 | Supported platform | Android 12 and later (API 31+) |
 | Application ID | `com.blue.qingniao` |
-| Source version | **0.1.4** · default versionCode **4011** in `pubspec.yaml` |
+| Source version | Flutter **0.1.4+1** · Rust **0.1.4** · Android versionCode **4012** |
 | Stack | Flutter / Dart · Kotlin · Rust |
 | Design | Material 3 components, Expressive shapes and Aurora motion |
 | License | [PolyForm Small Business License 1.0.0](LICENSE) |
@@ -89,6 +89,8 @@ The starfield updates at most 30 times per second while interaction springs foll
 These are implementation details, not measured power or frame-rate claims. Evaluate performance with profile builds on the target devices.
 
 ## Getting started
+
+Download [ARMv8](https://github.com/blueokanna/QingNiao/releases/latest/download/qingniao-armv8.apk) for 64-bit ARM Android, [ARMv7](https://github.com/blueokanna/QingNiao/releases/latest/download/qingniao-armv7.apk) for 32-bit ARM Android, or [Universal](https://github.com/blueokanna/QingNiao/releases/latest/download/qingniao-release.apk) for x86_64 or if unsure. The in-app updater selects the APK for your Android system automatically.
 
 1. Install an APK matching the device architecture. Updating an existing installation requires the same signing certificate and a higher version code.
 2. Tap **Set as default SMS app**, select Qingniao and confirm. If the system prompt is unavailable, use **Open system default apps → SMS app** and select Qingniao. Grant messaging, contacts and notification permissions as needed.

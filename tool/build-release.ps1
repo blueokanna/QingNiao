@@ -51,7 +51,9 @@ try {
         $flutterArgs += @("appbundle", "--release")
     } else {
         $flutterArgs += @("apk", "--release")
-        if ($SplitAbi) { $flutterArgs += "--split-per-abi" }
+        if ($SplitAbi) {
+            $flutterArgs += @("--split-per-abi", "--target-platform", "android-arm,android-arm64,android-x64")
+        }
     }
 
     # The Flutter tool writes a plugin registrant into android/app/src/main/java
@@ -75,7 +77,7 @@ try {
     if ($Bundle) {
         $patterns = @("appbundle/release/*.aab")
     } elseif ($SplitAbi) {
-        $patterns = @("flutter-apk/*-release.apk")
+        $patterns = @("flutter-apk/app-armeabi-v7a-release.apk", "flutter-apk/app-arm64-v8a-release.apk", "flutter-apk/app-release.apk")
     } else {
         $patterns = @("flutter-apk/app-release.apk")
     }
@@ -83,7 +85,8 @@ try {
     $files = @()
     foreach ($pattern in $patterns) {
         $found = Get-ChildItem -Path (Join-Path $OutDir $pattern) -ErrorAction SilentlyContinue
-        if ($found) { $files += $found }
+        if (-not $found) { throw "Missing release output: $pattern" }
+        $files += $found
     }
     if ($files.Count -eq 0) {
         Write-Host "Build finished but no artifact matched: $($patterns -join ', ')" -ForegroundColor Red

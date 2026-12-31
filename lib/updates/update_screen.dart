@@ -49,14 +49,16 @@ class UpdateScreen extends StatelessWidget {
                     _ =>
                       update == null
                           ? tr('App updates')
-                          : tr('Update available: {p0}', [update.versionName]),
+                          : tr('Update available: {p0}', [
+                              update.displayVersion,
+                            ]),
                   }, style: context.texts.headlineSmall),
                   const SizedBox(height: 8),
                   Text(
                     tr('Installed version: {p0} ({p1})', [
                       controller.versionName.isEmpty
                           ? '—'
-                          : controller.versionName,
+                          : controller.displayVersion,
                       controller.versionCode,
                     ]),
                     style: context.texts.bodyMedium?.copyWith(
@@ -66,7 +68,7 @@ class UpdateScreen extends StatelessWidget {
                   if (update != null) ...[
                     const SizedBox(height: 8),
                     Text(
-                      '${update.versionName} · ${(update.size / 1048576).toStringAsFixed(1)} MB',
+                      '${update.architecture} · ${(update.size / 1048576).toStringAsFixed(1)} MiB',
                     ),
                   ],
                   if (controller.busy) ...[
