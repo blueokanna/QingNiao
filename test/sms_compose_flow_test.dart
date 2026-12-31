@@ -17,11 +17,25 @@ class _SmsRepository extends FixtureMessageRepository {
   final events = StreamController<String>.broadcast();
   Map<String, dynamic> intent = {};
   final sent = <({String address, String body})>[];
+  final multimedia =
+      <({List<String> recipients, String body, String? attachment})>[];
   bool failSend = false;
   bool ready = true;
   int contactsPicked = 0;
   String? scheduledAddress;
   Completer<void>? draftGate;
+  int? missingThread;
+  Completer<void>? inboxGate;
+
+  @override
+  Future<List<ThreadSummary>> conversations({
+    String query = '',
+    String filter = 'all',
+  }) async {
+    final rows = await super.conversations(query: query, filter: filter);
+    await inboxGate?.future;
+    return rows.where((row) => row.threadId != missingThread).toList();
+  }
 
   @override
   Stream<String> get changes => events.stream;
@@ -48,6 +62,21 @@ class _SmsRepository extends FixtureMessageRepository {
     }
     sent.add((address: address, body: body));
     return 123;
+  }
+
+  @override
+  Future<int?> sendMms({
+    required List<String> recipients,
+    required String body,
+    int? subscriptionId,
+    String? attachment,
+  }) async {
+    multimedia.add((
+      recipients: recipients,
+      body: body,
+      attachment: attachment,
+    ));
+    return 456;
   }
 
   @override
@@ -78,10 +107,15 @@ void main() {
   setUpAll(AppStrings.initialize);
   setUp(() => AppStrings.language = 'en');
 
-  Future<void> mount(WidgetTester tester, _SmsRepository repository) async {
+  Future<void> mount(
+    WidgetTester tester,
+    _SmsRepository repository, {
+    String signature = '',
+  }) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     final settings = AppSettings()
       ..localeCode = 'en'
+      ..signature = signature
       ..motionLevel = AuroraMotionLevel.reduced;
     await tester.pumpWidget(
       QingniaoApp(repository: repository, settings: settings),
@@ -134,6 +168,181 @@ void main() {
     await tester.pumpAndSettle();
     expect(repository.sent.single, (address: '10086', body: 'Retry this'));
   });
+
+  testWidgets('Live SMS count includes the exact outgoing signature', (
+    tester,
+  ) async {
+    final repository = _SmsRepository()
+      ..intent = {
+        'compose': true,
+        'recipients': ['12345'],
+      };
+    await mount(tester, repository, signature: ' 青鸟 ');
+    final body = 'a' * 66;
+    await tester.enterText(editor('Write a message…'), ' $body ');
+    await tester.pump();
+    expect(find.text('Segments: 1 · UCS-2 · Remaining: 0'), findsOneWidget);
+    await tester.enterText(editor('Write a message…'), '${body}b');
+    await tester.pump();
+    expect(find.text('Segments: 2 · UCS-2 · Remaining: 63'), findsOneWidget);
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle();
+    expect(repository.sent.single.body, '${body}b\n\n青鸟');
+  });
+
+  testWidgets(
+    'Pending second number switches to MMS and preserves both recipients',
+    (tester) async {
+      final repository = _SmsRepository()
+        ..intent = {
+          'compose': true,
+          'recipients': ['12345'],
+          'body': 'Meeting',
+        };
+      await mount(tester, repository);
+      await tester.enterText(editor('Number'), '54321');
+      await tester.pump();
+      expect(find.text('MMS'), findsOneWidget);
+      expect(find.byTooltip('Schedule message'), findsNothing);
+      await tester.enterText(editor('Number'), '');
+      await tester.pump();
+      expect(find.byTooltip('Schedule message'), findsOneWidget);
+      await tester.enterText(editor('Number'), '54321');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect(repository.sent, isEmpty);
+      expect(repository.multimedia.single.recipients, ['12345', '54321']);
+    },
+  );
+
+  testWidgets(
+    'Conversation sends an attachment without adding a signature or SMS text',
+    (tester) async {
+      final repository = _SmsRepository()..intent = {'address': '95588'};
+      await mount(tester, repository, signature: 'Blue');
+      await tester.tap(find.byTooltip('Add attachment'));
+      await tester.pumpAndSettle();
+      expect(find.text('MMS'), findsOneWidget);
+      expect(find.byTooltip('Schedule message'), findsNothing);
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect(repository.sent, isEmpty);
+      expect(repository.multimedia.single.recipients, ['95588']);
+      expect(repository.multimedia.single.body, isEmpty);
+      expect(repository.multimedia.single.attachment, 'demo://image');
+      expect(find.byTooltip('Schedule message'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'An alert arriving before focus waits for the new conversation on resume',
+    (tester) async {
+      final repository = _SmsRepository()..missingThread = 4;
+      await mount(tester, repository);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      final gate = Completer<void>();
+      repository
+        ..missingThread = null
+        ..inboxGate = gate
+        ..intent = {'address': '+86 138 0000 1234', 'threadId': 4};
+      repository.events.add('intent');
+      await tester.pumpAndSettle();
+      expect(find.byType(ConversationScreen), findsNothing);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(find.byType(ConversationScreen), findsNothing);
+      gate.complete();
+      await tester.pumpAndSettle();
+      final screen = tester.widget<ConversationScreen>(
+        find.byType(ConversationScreen),
+      );
+      expect(screen.thread.threadId, 4);
+      expect(find.byType(ComposeScreen), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Losing focus during an alert lookup defers navigation until resume',
+    (tester) async {
+      final repository = _SmsRepository();
+      await mount(tester, repository);
+      final gate = Completer<void>();
+      repository
+        ..inboxGate = gate
+        ..intent = {'address': '95338', 'threadId': 2};
+      repository.events.add('intent');
+      await tester.pumpAndSettle();
+      expect(repository.intent, isEmpty);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(ConversationScreen), findsNothing);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      final page = tester.widget<ConversationScreen>(
+        find.byType(ConversationScreen),
+      );
+      expect(page.thread.threadId, 2);
+    },
+  );
+
+  testWidgets('The latest notification wins while focus is returning', (
+    tester,
+  ) async {
+    final repository = _SmsRepository();
+    await mount(tester, repository);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    repository.intent = {'address': '95588', 'threadId': 1};
+    repository.events.add('intent');
+    await tester.pumpAndSettle();
+    repository.intent = {'address': '95338', 'threadId': 2};
+    repository.events.add('intent');
+    await tester.pumpAndSettle();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    final page = tester.widget<ConversationScreen>(
+      find.byType(ConversationScreen, skipOffstage: false),
+    );
+    expect(page.thread.threadId, 2);
+  });
+
+  testWidgets(
+    'A direct message opens its own thread even when the sender is in a newer group',
+    (tester) async {
+      final repository = _SmsRepository()
+        ..intent = {'address': '+86 138 0000 1234'};
+      await mount(tester, repository);
+      final page = tester.widget<ConversationScreen>(
+        find.byType(ConversationScreen),
+      );
+      expect(page.thread.threadId, 4);
+      expect(page.thread.isGroup, isFalse);
+    },
+  );
+
+  testWidgets(
+    'An explicit group notification keeps replies and drafts inside the group',
+    (tester) async {
+      final repository = _SmsRepository()
+        ..intent = {'address': '+86 138 0000 1234', 'threadId': 5};
+      final group = (await repository.conversations()).firstWhere(
+        (t) => t.threadId == 5,
+      );
+      await repository.saveDraft(group.address, 'Private draft');
+      await mount(tester, repository);
+      expect(find.text('Private draft'), findsNothing);
+      expect(find.text('Recipients: 3'), findsOneWidget);
+      expect(find.byTooltip('Schedule message'), findsNothing);
+      await tester.enterText(editor('Write a message…'), 'For everyone');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect(repository.sent, isEmpty);
+      expect(repository.multimedia.single.recipients, group.recipients);
+      expect(await repository.draft(group.address), 'Private draft');
+    },
+  );
 
   testWidgets(
     'Scheduling commits a typed number before opening the date picker',

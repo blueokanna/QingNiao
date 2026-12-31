@@ -6,8 +6,6 @@ import 'package:flutter/material.dart';
 import '../app/app_settings.dart';
 import 'trash_screen.dart';
 
-import 'package:material_new_shapes/material_new_shapes.dart';
-
 import '../aurora/aurora_motion.dart';
 import '../aurora/aurora_shapes.dart';
 import '../aurora/aurora_theme.dart';
@@ -38,6 +36,7 @@ class _InboxScreenState extends State<InboxScreen> {
   bool _selecting = false;
   final Set<int> _selected = {};
   int _handledIntent = 0;
+  int _navigationRequest = 0;
 
   @override
   void initState() {
@@ -95,12 +94,16 @@ class _InboxScreenState extends State<InboxScreen> {
   }
 
   Future<void> _openIntent() async {
+    if (!mounted) return;
     try {
       final data = await widget.repository.launchIntent();
       final address = '${data['address'] ?? ''}'.trim();
       if (!mounted) return;
       final body = '${data['body'] ?? ''}';
-      if (data['compose'] == true || body.isNotEmpty) {
+      final compose = data['compose'] == true || body.isNotEmpty;
+      if (!compose && address.isEmpty) return;
+      final request = ++_navigationRequest;
+      if (compose) {
         await Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => ComposeScreen(
@@ -117,16 +120,18 @@ class _InboxScreenState extends State<InboxScreen> {
         await widget.hub.refresh(silent: true);
         return;
       }
-      if (address.isEmpty) return;
-      await widget.hub.refresh(silent: true);
-      if (!mounted || !widget.hub.access.ready) return;
-      final matches = widget.hub.allThreads.where(
-        (thread) =>
-            thread.address == address || thread.recipients.contains(address),
-      );
+      final ready = await widget.hub.refreshForNotification();
+      if (!mounted || !ready || request != _navigationRequest) return;
+      // An individual notification must never open a group just because the
+      // sender is a member. Older alerts may have only the sender address.
+      final threadId = data['threadId'];
+      final matches = widget.hub.allThreads.where((thread) {
+        if (threadId is int && threadId > 0) return thread.threadId == threadId;
+        return !thread.isGroup && thread.address == address;
+      });
       if (matches.isNotEmpty) {
         await _openThread(matches.first);
-      } else {
+      } else if (threadId is! int || threadId <= 0) {
         await Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => ComposeScreen(
@@ -162,12 +167,17 @@ class _InboxScreenState extends State<InboxScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(thread.title, style: context.texts.titleMedium),
-                      Text(
-                        MessageFormat.phone(thread.address),
-                        style: context.texts.labelSmall?.copyWith(
-                          color: context.colors.onSurfaceVariant,
+                      if (thread.isGroup || thread.title != thread.address)
+                        Text(
+                          thread.isGroup
+                              ? tr('Recipients: {p0}', [
+                                  thread.recipients.length,
+                                ])
+                              : MessageFormat.phone(thread.address),
+                          style: context.texts.labelSmall?.copyWith(
+                            color: context.colors.onSurfaceVariant,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),
@@ -193,12 +203,13 @@ class _InboxScreenState extends State<InboxScreen> {
             icon: Icons.mark_chat_read_outlined,
             onTap: () => Navigator.pop(context, 'read'),
           ),
-          AuroraSettingTile(
-            title: tr("Block this number"),
-            icon: Icons.block_rounded,
-            destructive: true,
-            onTap: () => Navigator.pop(context, 'block'),
-          ),
+          if (!thread.isGroup)
+            AuroraSettingTile(
+              title: tr("Block this number"),
+              icon: Icons.block_rounded,
+              destructive: true,
+              onTap: () => Navigator.pop(context, 'block'),
+            ),
         ],
       ),
     );
@@ -322,7 +333,11 @@ class _InboxScreenState extends State<InboxScreen> {
       },
     ),
     toolbarHeight: 64,
-    titleTextStyle: context.texts.headlineSmall,
+    titleSpacing: _selecting ? 0 : 20,
+    titleTextStyle: context.texts.headlineMedium?.copyWith(
+      color: context.colors.onSurface,
+      fontWeight: FontWeight.w700,
+    ),
     title: Text(
       _selecting ? tr('Selected: {p0}', [_selected.length]) : tr('Messages'),
     ),
@@ -453,15 +468,15 @@ class _InboxScreenState extends State<InboxScreen> {
               ),
               slivers: [
                 _toolbar(),
-                if (!_selecting)
+                if (!_selecting && AppStrings.language == 'zh')
                   SliverToBoxAdapter(
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 2, 24, 8),
+                      padding: const EdgeInsets.fromLTRB(22, 0, 22, 4),
                       child: Align(
                         alignment: AlignmentDirectional.centerStart,
                         child: Text(
                           '\u9752\u9e1f\u8854\u661f\u81f3\uff0c\u5c3a\u7d20\u5bc4\u5fc3\u95f4',
-                          style: context.texts.bodyMedium?.copyWith(
+                          style: context.texts.bodySmall?.copyWith(
                             color: context.colors.onSurfaceVariant,
                             height: 1.65,
                             letterSpacing: 2,
@@ -470,49 +485,52 @@ class _InboxScreenState extends State<InboxScreen> {
                       ),
                     ),
                   ),
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
-                    child: AuroraSearchField(
-                      controller: _search,
-                      hintText: tr("Search messages or contacts"),
-                      onChanged: hub.search,
+                if (hub.access.ready || hub.loading) ...[
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+                      child: AuroraSearchField(
+                        controller: _search,
+                        hintText: tr("Search messages or contacts"),
+                        onChanged: hub.search,
+                      ),
                     ),
                   ),
-                ),
-                SliverToBoxAdapter(
-                  child: AuroraFilterBar(
-                    selected: hub.filter,
-                    onSelected: hub.setFilter,
-                    items: [
-                      AuroraFilterItem(
-                        'all',
-                        tr("All"),
-                        count: hub.countFor('all'),
-                      ),
-                      AuroraFilterItem(
-                        'unread',
-                        tr("Unread"),
-                        count: hub.countFor('unread'),
-                      ),
-                      AuroraFilterItem(
-                        'otp',
-                        tr("Verification codes"),
-                        count: hub.countFor('otp'),
-                      ),
-                      AuroraFilterItem(
-                        'pinned',
-                        tr("Pinned"),
-                        count: hub.countFor('pinned'),
-                      ),
-                      AuroraFilterItem(
-                        'archived',
-                        tr("Archived"),
-                        count: hub.countFor('archived'),
-                      ),
-                    ],
+                  SliverToBoxAdapter(
+                    child: AuroraFilterBar(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      selected: hub.filter,
+                      onSelected: hub.setFilter,
+                      items: [
+                        AuroraFilterItem(
+                          'all',
+                          tr("All"),
+                          count: hub.countFor('all'),
+                        ),
+                        AuroraFilterItem(
+                          'unread',
+                          tr("Unread"),
+                          count: hub.countFor('unread'),
+                        ),
+                        AuroraFilterItem(
+                          'otp',
+                          tr("Verification codes"),
+                          count: hub.countFor('otp'),
+                        ),
+                        AuroraFilterItem(
+                          'pinned',
+                          tr("Pinned"),
+                          count: hub.countFor('pinned'),
+                        ),
+                        AuroraFilterItem(
+                          'archived',
+                          tr("Archived"),
+                          count: hub.countFor('archived'),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+                ],
                 if (!hub.access.ready && !hub.loading)
                   SliverToBoxAdapter(child: _accessCard(context, hub)),
                 if (hub.access.ready &&
@@ -583,7 +601,11 @@ class _InboxScreenState extends State<InboxScreen> {
                   ),
                   _threadSliver(recent),
                 ],
-                const SliverToBoxAdapter(child: SizedBox(height: 120)),
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: MediaQuery.paddingOf(context).bottom + 100,
+                  ),
+                ),
               ],
             ),
           ),
@@ -607,7 +629,7 @@ class _InboxScreenState extends State<InboxScreen> {
           final end = rtl ? right : left;
           return Padding(
             key: ValueKey(thread.threadId),
-            padding: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.only(bottom: 2),
             child: _ConversationSwipe(
               threadId: thread.threadId,
               enabled: !_selecting && !_bulkBusy,
@@ -616,6 +638,7 @@ class _InboxScreenState extends State<InboxScreen> {
               onSwipe: (action) => _swipe(thread, action),
               child: ConversationTile(
                 thread: thread,
+                corners: connectedCorners(index, threads.length),
                 selected: _selected.contains(thread.threadId),
                 selectionMode: _selecting,
                 sims: widget.hub.sims,
@@ -641,25 +664,20 @@ class _InboxScreenState extends State<InboxScreen> {
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
       child: AuroraGlass(
         padding: const EdgeInsets.all(20),
-        gradient: [
-          Color.alphaBlend(
-            scheme.primaryContainer.withValues(alpha: .5),
-            scheme.surface,
-          ),
-          scheme.surfaceContainerLow.withValues(alpha: .4),
-        ],
+        color: scheme.surfaceContainerLow,
+        border: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                AuroraShapeContainer(
-                  shape: MaterialShapes.arch,
-                  size: 44,
-                  color: scheme.primaryContainer,
-                  child: Icon(
-                    Icons.sms_outlined,
-                    color: scheme.onPrimaryContainer,
+                ClipRSuperellipse(
+                  borderRadius: BorderRadius.circular(18),
+                  child: Image.asset(
+                    'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png',
+                    width: 48,
+                    height: 48,
+                    excludeFromSemantics: true,
                   ),
                 ),
                 const SizedBox(width: 12),

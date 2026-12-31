@@ -30,6 +30,7 @@ flutter:
   shaders:
     - shaders/aurora_stars.frag
   assets:
+    - android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
     - assets/licenses/
     - assets/l10n/
     - assets/palettes/

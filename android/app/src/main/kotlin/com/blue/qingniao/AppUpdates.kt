@@ -59,7 +59,8 @@ internal object AppUpdates {
                 val candidate = fetchLatest()
                 synchronized(this) {
                     release = candidate?.takeIf {
-                        AppUpdatePolicy.compatibleVersion(installed.longVersionCode, it.versionCode)
+                        AppUpdatePolicy.compatibleVersion(installed.longVersionCode, it.versionCode) &&
+                            !AppUpdatePolicy.olderRelease(installed.versionName, it.versionName)
                     }
                     phase = when {
                         candidate == null -> "no_release"
@@ -216,6 +217,7 @@ internal object AppUpdates {
         require(archive.packageName == context.packageName)
         require(archive.longVersionCode == candidate.versionCode && archive.versionName == candidate.versionName)
         require(AppUpdatePolicy.compatibleVersion(installed.longVersionCode, archive.longVersionCode))
+        require(!AppUpdatePolicy.olderRelease(installed.versionName, candidate.versionName))
         val forbiddenFlags = android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE or android.content.pm.ApplicationInfo.FLAG_TEST_ONLY
         require((requireNotNull(archive.applicationInfo).flags and forbiddenFlags) == 0)
         val installedSigners = requireNotNull(installed.signingInfo).apkContentsSigners.map { hex(it.toByteArray()) }.toSet()

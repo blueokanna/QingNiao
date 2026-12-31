@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../aurora/aurora_shapes.dart';
+import '../aurora/aurora_theme.dart';
+
 abstract final class MessageMotion {
   static const duration = Duration(milliseconds: 360);
   static const curve = Curves.easeInOutCubicEmphasized;
@@ -15,52 +18,10 @@ class MessageRoute<T> extends MaterialPageRoute<T> {
   Duration get reverseTransitionDuration => MessageMotion.duration;
 }
 
-ThemeData messageTheme(Brightness brightness) {
-  final colors = ColorScheme.fromSeed(
-    seedColor: const Color(0xff416b53),
-    brightness: brightness,
-  );
-  return ThemeData(
-    useMaterial3: true,
-    colorScheme: colors,
-    scaffoldBackgroundColor: colors.surface,
-    appBarTheme: AppBarTheme(
-      backgroundColor: colors.surface,
-      centerTitle: false,
-      scrolledUnderElevation: 0,
-    ),
-    cardTheme: CardThemeData(
-      elevation: 0,
-      color: colors.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-    ),
-    inputDecorationTheme: InputDecorationTheme(
-      filled: true,
-      fillColor: colors.surfaceContainerHigh,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(28),
-        borderSide: BorderSide.none,
-      ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
-    ),
-    filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(
-        minimumSize: const Size(48, 52),
-        shape: const StadiumBorder(),
-      ),
-    ),
-    snackBarTheme: SnackBarThemeData(
-      behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-    ),
-    pageTransitionsTheme: const PageTransitionsTheme(
-      builders: {
-        TargetPlatform.android: MessagePageTransition(),
-        TargetPlatform.iOS: MessagePageTransition(),
-      },
-    ),
-  );
-}
+ThemeData messageTheme(Brightness brightness) => buildAuroraTheme(
+  brightness: brightness,
+  appearance: const AuroraAppearance(),
+);
 
 class MessagePageTransition extends PageTransitionsBuilder {
   const MessagePageTransition();
@@ -91,24 +52,7 @@ class SenderAvatar extends StatelessWidget {
   final String address;
   final double size;
   @override
-  Widget build(BuildContext context) => Container(
-    width: size,
-    height: size,
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.secondaryContainer,
-      borderRadius: BorderRadius.only(
-        topLeft: Radius.circular(size * .44),
-        topRight: Radius.circular(size * .44),
-        bottomLeft: Radius.circular(size * .44),
-        bottomRight: Radius.circular(size * .16),
-      ),
-    ),
-    alignment: Alignment.center,
-    child: Icon(
-      Icons.forum_outlined,
-      color: Theme.of(context).colorScheme.onSecondaryContainer,
-    ),
-  );
+  Widget build(BuildContext context) => AuroraAvatar(seed: address, size: size);
 }
 
 String messageTime(int milliseconds) {

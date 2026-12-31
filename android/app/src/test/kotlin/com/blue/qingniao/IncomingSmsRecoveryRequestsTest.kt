@@ -42,8 +42,9 @@ class IncomingSmsRecoveryRequestsTest {
     @Test fun failedScheduleCanBeRetriedAndProviderFailureKeepsJobAlive() {
         val requests = IncomingSmsRecoveryRequests()
         var schedules = 0
-        requests.request({ false }) { schedules++; false }
-        requests.request({ false }) { schedules++; true }
+        assertFalse(requests.request({ false }) { schedules++; false })
+        assertTrue(requests.request({ false }) { schedules++; true })
+        assertTrue(requests.request({ true }) { fail("Already scheduled"); false })
         assertEquals(2, schedules)
         val started = requests.started()
         requests.finish(started, true) { assertTrue(it) }

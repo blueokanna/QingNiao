@@ -1,5 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
     <color name="launcher_background">#00907F</color>
-    <color name="launch_surface">#F7FAF2</color>
+    <color name="launch_surface">#F3FBF8</color>
+    <color name="launch_bird">#006D62</color>
+    <color name="launch_wing">#15B69B</color>
 </resources>

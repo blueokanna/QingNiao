@@ -31,7 +31,8 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen>
+    with WidgetsBindingObserver {
   EngineStats _stats = const EngineStats();
   Map<String, dynamic> _capabilities = const {};
   bool _busy = false;
@@ -39,8 +40,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadStats();
     _loadCapabilities();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _loadCapabilities();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   Future<void> _loadCapabilities() async {
@@ -613,7 +626,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _backgroundSheet(AppSettings settings) async {
     await showAuroraSheet<void>(
       context: context,
-      builder: (sheetContext) => Padding(
+      builder: (sheetContext) => SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(4, 0, 4, 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -625,7 +638,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              '${tr("Android Telephony broadcasts deliver incoming messages directly to this app.")} ${tr("Delivery does not depend on a push server. Device background restrictions can still affect notifications.")}',
+              tr(
+                'Android can wake the default SMS app when it is closed. After a force stop, open Qingniao once to resume delivery.',
+              ),
               style: context.texts.bodySmall?.copyWith(
                 color: context.colors.onSurfaceVariant,
                 height: 1.6,
@@ -652,23 +667,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 }
               },
             ),
-            AuroraSettingTile(
-              title: tr("OPPO / OnePlus startup settings"),
-              subtitle: tr("Open device startup or background settings"),
-              icon: Icons.settings_applications_outlined,
-              onTap: () async {
-                Navigator.pop(sheetContext);
-                final ok = await widget.repository.openAutoStartSettings();
-                if (mounted && !ok) {
-                  showAuroraSnack(
-                    context,
-                    tr(
-                      "Startup settings are unavailable. Use App info instead.",
-                    ),
-                  );
-                }
-              },
-            ),
+            if (const {
+              'oneplus',
+              'oppo',
+              'realme',
+              'oplus',
+            }.contains(_capabilities['manufacturer']?.toString().toLowerCase()))
+              AuroraSettingTile(
+                title: tr("OPPO / OnePlus startup settings"),
+                subtitle: tr("Open device startup or background settings"),
+                icon: Icons.settings_applications_outlined,
+                onTap: () async {
+                  Navigator.pop(sheetContext);
+                  final ok = await widget.repository.openAutoStartSettings();
+                  if (mounted && !ok) {
+                    showAuroraSnack(
+                      context,
+                      tr(
+                        "Startup settings are unavailable. Use App info instead.",
+                      ),
+                    );
+                  }
+                },
+              ),
             AuroraSettingTile(
               title: tr("Notification and banner permissions"),
               subtitle: tr("Allow new message notification banners"),

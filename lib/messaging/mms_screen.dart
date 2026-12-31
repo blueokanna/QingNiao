@@ -15,7 +15,7 @@ class MmsScreen extends StatefulWidget {
   State<MmsScreen> createState() => _MmsScreenState();
 }
 
-class _MmsScreenState extends State<MmsScreen> {
+class _MmsScreenState extends State<MmsScreen> with WidgetsBindingObserver {
   List<MessageRecord> _messages = [];
   StreamSubscription<String>? _changes;
   String? _error;
@@ -24,13 +24,21 @@ class _MmsScreenState extends State<MmsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
     _changes = widget.repository.changes.listen(
-      (_) => _load(),
+      (event) {
+        if (event == 'messages') _load();
+      },
       onError: (Object error) {
         if (mounted) setState(() => _error = messageError(error));
       },
     );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _load();
   }
 
   Future<void> _load({bool older = false}) async {
@@ -114,6 +122,7 @@ class _MmsScreenState extends State<MmsScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _changes?.cancel();
     super.dispose();
   }

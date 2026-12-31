@@ -77,6 +77,8 @@ class AppSettings extends ChangeNotifier {
     final settings = AppSettings(repository: repository);
     try {
       final values = await repository.settingsAll();
+      final seedName = await AppStrings.paletteKey(values['seed']);
+      settings.seed = AuroraPalettes.seeds[seedName] ?? AuroraPalettes.jade;
       settings._apply(values);
       if (values['starfieldSeed'] != '${settings.starfieldSeed}') {
         await repository
@@ -85,9 +87,11 @@ class AppSettings extends ChangeNotifier {
       }
       final seedHex = await repository.systemSeed();
       settings.systemSeed = _colorFromHex(seedHex);
-      settings.systemPalette = AndroidPalette.fromMap(
-        await repository.invoke<Map>('systemPalette'),
-      );
+      if (settings.useDynamic) {
+        settings.systemPalette = AndroidPalette.fromMap(
+          await repository.invoke<Map>('systemPalette'),
+        );
+      }
     } catch (_) {}
     return settings;
   }
@@ -115,8 +119,6 @@ class AppSettings extends ChangeNotifier {
       'dark' => AuroraThemePreference.dark,
       _ => AuroraThemePreference.system,
     };
-    final seedName = AppStrings.paletteKey(values['seed']);
-    seed = AuroraPalettes.seeds[seedName] ?? AuroraPalettes.jade;
     useDynamic = values['useDynamic'] == 'true';
     bubbleStyle = switch (values['bubble']) {
       'capsule' => AuroraBubbleStyle.capsule,
@@ -163,9 +165,12 @@ class AppSettings extends ChangeNotifier {
   Future<void> refreshSystemSeed() async {
     try {
       final nextSeed = _colorFromHex(await _repository?.systemSeed());
-      final nextPalette = AndroidPalette.fromMap(
-        await _repository?.invoke<Map>('systemPalette'),
-      );
+      if (!useDynamic && systemSeed == nextSeed) return;
+      final nextPalette = useDynamic
+          ? AndroidPalette.fromMap(
+              await _repository?.invoke<Map>('systemPalette'),
+            )
+          : null;
       if (_disposed) return;
       systemSeed = nextSeed;
       systemPalette = nextPalette;
@@ -180,9 +185,17 @@ class AppSettings extends ChangeNotifier {
   }
 
   void update(VoidCallback change) {
+    final repository = _repository;
+    final previous = repository == null ? null : _preferenceValues();
     change();
     notifyListeners();
-    _persist();
+    if (repository == null || previous == null) return;
+    // A single switch must not rewrite every preference over the channel.
+    for (final entry in _preferenceValues().entries) {
+      if (previous[entry.key] != entry.value) {
+        repository.settingsSet(entry.key, entry.value).catchError((_) {});
+      }
+    }
   }
 
   void setTheme(AuroraThemePreference value) =>
@@ -200,7 +213,13 @@ class AppSettings extends ChangeNotifier {
   void setSeed(String name) =>
       update(() => seed = AuroraPalettes.seeds[name] ?? AuroraPalettes.jade);
 
-  void setDynamic(bool value) => update(() => useDynamic = value);
+  void setDynamic(bool value) {
+    update(() {
+      useDynamic = value;
+      if (!value) systemPalette = null;
+    });
+    if (value && _repository != null) refreshSystemSeed();
+  }
 
   static double _boundedNumber(
     String? raw,
@@ -274,57 +293,50 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _persist() {
-    final repository = _repository;
-    if (repository == null) return;
-    final values = <String, String>{
-      'starfieldSeed': '$starfieldSeed',
-      'swipeLeft': swipeLeft.name,
-      'swipeRight': swipeRight.name,
-      'locale': localeCode,
-      'themeMode': switch (themePreference) {
-        AuroraThemePreference.system => 'system',
-        AuroraThemePreference.light => 'light',
-        AuroraThemePreference.dark => 'dark',
-      },
-      'seed': AuroraPalettes.seeds.entries
-          .firstWhere(
-            (entry) => entry.value == seed,
-            orElse: () => const MapEntry("PANTONE 3295 C", AuroraPalettes.jade),
-          )
-          .key,
-      'useDynamic': '$useDynamic',
-      'bubble': switch (bubbleStyle) {
-        AuroraBubbleStyle.soft => 'soft',
-        AuroraBubbleStyle.capsule => 'capsule',
-        AuroraBubbleStyle.cookie => 'cookie',
-      },
-      'morph': '$morphShapes',
-      'motion': switch (motionLevel) {
-        AuroraMotionLevel.full => 'full',
-        AuroraMotionLevel.balanced => 'balanced',
-        AuroraMotionLevel.reduced => 'reduced',
-      },
-      'fontScale': fontScale.toStringAsFixed(2),
-      'delivery': '$deliveryReports',
-      'notifications': '$notifications',
-      'preview': '$showPreview',
-      'recycleReadCodes': '$recycleReadCodes',
-      'signature': signature,
-      'trashDays': '$trashRetentionDays',
-      'sendDelay': '$sendDelay',
-      'lowPowerAurora': '$lowPowerAurora',
-      'fluidCloud': '$fluidCloud',
-      'amoled': '$amoled',
-      'navigationBlur': '$navigationBlur',
-      'navigationOpacity': '$navigationOpacity',
-      'navigationHighlight': '$navigationHighlight',
-      'fontFamily': fontFamily,
-    };
-    for (final entry in values.entries) {
-      repository.settingsSet(entry.key, entry.value).catchError((_) {});
-    }
-  }
+  Map<String, String> _preferenceValues() => {
+    'starfieldSeed': '$starfieldSeed',
+    'swipeLeft': swipeLeft.name,
+    'swipeRight': swipeRight.name,
+    'locale': localeCode,
+    'themeMode': switch (themePreference) {
+      AuroraThemePreference.system => 'system',
+      AuroraThemePreference.light => 'light',
+      AuroraThemePreference.dark => 'dark',
+    },
+    'seed': AuroraPalettes.seeds.entries
+        .firstWhere(
+          (entry) => entry.value == seed,
+          orElse: () => const MapEntry("PANTONE 3295 C", AuroraPalettes.jade),
+        )
+        .key,
+    'useDynamic': '$useDynamic',
+    'bubble': switch (bubbleStyle) {
+      AuroraBubbleStyle.soft => 'soft',
+      AuroraBubbleStyle.capsule => 'capsule',
+      AuroraBubbleStyle.cookie => 'cookie',
+    },
+    'morph': '$morphShapes',
+    'motion': switch (motionLevel) {
+      AuroraMotionLevel.full => 'full',
+      AuroraMotionLevel.balanced => 'balanced',
+      AuroraMotionLevel.reduced => 'reduced',
+    },
+    'fontScale': fontScale.toStringAsFixed(2),
+    'delivery': '$deliveryReports',
+    'notifications': '$notifications',
+    'preview': '$showPreview',
+    'recycleReadCodes': '$recycleReadCodes',
+    'signature': signature,
+    'trashDays': '$trashRetentionDays',
+    'sendDelay': '$sendDelay',
+    'lowPowerAurora': '$lowPowerAurora',
+    'fluidCloud': '$fluidCloud',
+    'amoled': '$amoled',
+    'navigationBlur': '$navigationBlur',
+    'navigationOpacity': '$navigationOpacity',
+    'navigationHighlight': '$navigationHighlight',
+    'fontFamily': fontFamily,
+  };
 }
 
 class AppScope extends InheritedNotifier<AppSettings> {

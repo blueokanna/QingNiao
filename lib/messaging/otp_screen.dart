@@ -61,9 +61,10 @@ class OtpScreen extends StatelessWidget {
                   itemBuilder: (context, index) {
                     final thread = items[index];
                     return Padding(
-                      padding: const EdgeInsetsDirectional.only(bottom: 10),
+                      padding: const EdgeInsetsDirectional.only(bottom: 2),
                       child: _OtpCard(
                         thread: thread,
+                        corners: connectedCorners(index, items.length),
                         onOpen: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => ConversationScreen(
@@ -86,9 +87,14 @@ class OtpScreen extends StatelessWidget {
 }
 
 class _OtpCard extends StatelessWidget {
-  const _OtpCard({required this.thread, required this.onOpen});
+  const _OtpCard({
+    required this.thread,
+    required this.corners,
+    required this.onOpen,
+  });
 
   final ThreadSummary thread;
+  final BorderRadius corners;
   final VoidCallback onOpen;
 
   @override
@@ -96,11 +102,12 @@ class _OtpCard extends StatelessWidget {
     final scheme = context.colors;
     final aurora = context.aurora;
     return AuroraGlass(
-      radius: 28,
-      gradient: [Color.alphaBlend(aurora.otpSoft, aurora.glass), aurora.glass],
+      corners: corners,
+      color: scheme.surfaceContainerLow,
+      border: false,
       child: AuroraPressable(
         onTap: onOpen,
-        borderRadius: BorderRadius.circular(28),
+        borderRadius: corners,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 15, 16, 14),
           child: Column(
@@ -108,7 +115,12 @@ class _OtpCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  AuroraAvatar(seed: thread.address, size: 38),
+                  AuroraAvatar(
+                    seed: thread.address,
+                    label: thread.title,
+                    unread: thread.unread > 0,
+                    size: 40,
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(

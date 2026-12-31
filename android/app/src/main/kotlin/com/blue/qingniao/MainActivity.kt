@@ -2,15 +2,19 @@ package com.blue.qingniao
 
 import android.Manifest
 import android.app.role.RoleManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.database.ContentObserver
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.provider.Telephony
-import android.telephony.SubscriptionManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -28,6 +32,12 @@ class MainActivity : FlutterActivity() {
     private var pendingSelection: MethodChannel.Result? = null
     private var observingMessages = false
     private var resumed = false
+    private var correctedLocales = false
+    private val localeChange = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_LOCALE_CHANGED) syncWindowLocales()
+        }
+    }
     private val changed = Runnable { events?.success("messages") }
     private val recoverOutgoing = object : Runnable {
         override fun run() {
@@ -79,7 +89,7 @@ class MainActivity : FlutterActivity() {
             override fun onListen(arguments: Any?, sink: EventChannel.EventSink) {
                 events = sink
                 updateMessageObserver()
-                sink.success("messages")
+                // Each screen reads its initial snapshot when it subscribes.
                 sink.success("intent")
             }
             override fun onCancel(arguments: Any?) {
@@ -148,6 +158,29 @@ class MainActivity : FlutterActivity() {
                 return
             }
             "access" -> { result.success(access()); return }
+            "incomingSmsStatus", "retryIncomingSms" -> {
+                val app = applicationContext
+                val retry = call.method == "retryIncomingSms"
+                val executor = if (retry) MessageIo.smsDeliveryExecutor else MessageIo.executor
+                executor.execute {
+                    try {
+                        val status = if (!app.getDatabasePath(IncomingSmsStore.DATABASE_NAME).exists()) {
+                            mapOf("pending" to 0)
+                        } else {
+                            if (retry && SmsAccess.isDefaultSmsApp(app)) {
+                                IncomingSmsRecovery.schedule(app)
+                                IncomingSmsRecovery.drain(app)
+                            }
+                            IncomingSmsStore(app).use { it.status() }
+                        }
+                        val summary = status + ("lastStopAt" to SmsAccess.lastRecordedStop(app))
+                        handler.post { result.success(summary) }
+                    } catch (_: Exception) {
+                        handler.post { result.error("sms_status_unavailable", "SMS journal unavailable", null) }
+                    }
+                }
+                return
+            }
             "requestAccess" -> {
                 if (pendingAccess != null) { result.error("busy", "A permission request is already in progress", null); return }
                 pendingAccess = result
@@ -179,7 +212,8 @@ class MainActivity : FlutterActivity() {
                 val address = if (NotificationEntry.isFromNotification(this, intent)) {
                     intent.getStringExtra("address")
                 } else null
-                result.success(request?.fields() ?: mapOf("address" to address))
+                val threadId = if (address.isNullOrBlank()) null else intent.getLongExtra("threadId", -1L).takeIf { it > 0 }
+                result.success(request?.fields() ?: mapOf("address" to address, "threadId" to threadId))
                 if (request == null && !address.isNullOrBlank()) Notifications.cancelForAddress(this, address)
                 intent = Intent(this, MainActivity::class.java)
                 return
@@ -197,7 +231,15 @@ class MainActivity : FlutterActivity() {
                         "mmsMessages" -> MmsRepository(this).messages(call.argument<Number>("before")?.toLong() ?: Long.MAX_VALUE)
                         "mmsImage" -> MmsRepository(this).image(requireNotNull(call.argument<Number>("id")).toLong())
                         "retryMms" -> { MmsTransport.retry(this); null }
-                        "sendMms" -> { MmsTransport.send(this, requireNotNull(call.argument<List<String>>("recipients")), requireNotNull(call.argument("body")), call.argument<Number>("subscriptionId")?.toInt() ?: SubscriptionManager.getDefaultSmsSubscriptionId(), call.argument<String>("attachment")?.let(Uri::parse)); null }
+                        "sendMms" -> {
+                            MmsTransport.send(
+                                this, requireNotNull(call.argument<List<String>>("recipients")),
+                                requireNotNull(call.argument("body")),
+                                SimSubscriptions.outgoingId(this, call.argument<Number>("subscriptionId")?.toInt() ?: -1),
+                                call.argument<String>("attachment")?.let(Uri::parse),
+                            )
+                            null
+                        }
                         "messages" -> repository.messages(call.argument<Number>("threadId")?.toLong(), call.argument<Number>("before")?.toLong() ?: Long.MAX_VALUE, trash = call.argument<Boolean>("trash") == true)
                         "markRead" -> { repository.markRead(requireNotNull(call.argument<Number>("threadId")).toLong()); null }
                         "send" -> SmsTransport.send(this, store, requireNotNull(call.argument("address")), requireNotNull(call.argument("body")), call.argument<Number>("subscriptionId")?.toInt() ?: -1)
@@ -225,8 +267,12 @@ class MainActivity : FlutterActivity() {
     }.getOrDefault(false)
 
     private fun openDefaultApps(requestCode: Int? = null) {
-        val settings = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
-        if (requestCode == null) startActivity(settings) else startActivityForResult(settings, requestCode)
+        fun open(intent: Intent) {
+            if (requestCode == null) startActivity(intent) else startActivityForResult(intent, requestCode)
+        }
+        // Some OEMs only expose the full list. Never send the role shortcut to a third party.
+        if (runCatching { SmsAccess.smsSettings(this)?.let { open(it); true } }.getOrNull() == true) return
+        open(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
     }
 
     private fun finishAccessRequest() {
@@ -279,16 +325,44 @@ class MainActivity : FlutterActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 72) finishAccessRequest()
     }
+
+    override fun onStart() {
+        super.onStart()
+        // Clearing an app language can match a retained window's stale locale.
+        // Android then sends LOCALE_CHANGED without a window configuration change.
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(localeChange, IntentFilter(Intent.ACTION_LOCALE_CHANGED), Context.RECEIVER_NOT_EXPORTED)
+        }
+    }
+
+    private fun syncWindowLocales() {
+        if (!resumed) return
+        val window = resources.configuration
+        val locales = LocalizedResources.currentLocales(this)
+        val mismatch = window.locales != locales
+        if (mismatch || correctedLocales) {
+            flutterEngine?.localizationPlugin?.sendLocalesToFlutter(
+                Configuration(window).apply { setLocales(locales) },
+            )
+        }
+        correctedLocales = mismatch
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // FlutterView forwards the window configuration after the Activity.
+        if (resumed) handler.post(::syncWindowLocales)
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
+        syncWindowLocales()
         handler.removeCallbacks(recoverOutgoing)
         handler.post(recoverOutgoing)
         cadence.resume()
         updateMessageObserver()
-        // Catch changes made while backgrounded, including a permission/default-role change.
-        handler.removeCallbacks(changed)
-        handler.post(changed)
+        // Flutter refreshes on resume. Only real provider changes need another scan.
         IncomingSmsRecovery.restore(applicationContext)
     }
     override fun onPause() {
@@ -302,6 +376,11 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent); setIntent(intent)
         val sync = NotificationEntry.isFromNotification(this, intent) && intent.getBooleanExtra("remoteSync", false)
         events?.success(if (sync) "sync" else "intent")
+    }
+    override fun onStop() {
+        if (Build.VERSION.SDK_INT >= 33) unregisterReceiver(localeChange)
+        aurora.clearContacts()
+        super.onStop()
     }
     override fun onDestroy() {
         handler.removeCallbacks(recoverOutgoing)

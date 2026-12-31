@@ -44,13 +44,83 @@ pub struct Hit {
     pub highlights: Vec<(u32, u32)>,
 }
 
+// The 50k document cap fits a u16 slot. Even a run of identical digits
+// produces fewer occurrences of one term than the number of input characters.
+const _: () = assert!(MAX_DOCS <= u16::MAX as usize && MAX_BODY_CHARS <= u16::MAX as usize);
+type Occurrence = (u16, u16);
+
+enum Posting {
+    Single(Occurrence),
+    Shared(u32),
+}
+
+/// Codes, phone fragments and parcel IDs are often unique. Keep one hit in
+/// the dictionary and allocate a list only when a second message matches.
+#[derive(Default)]
+struct Postings {
+    numbers: HashMap<u64, Posting>,
+    words: HashMap<Box<str>, Posting>,
+    lists: Vec<Vec<Occurrence>>,
+}
+
+impl Postings {
+    fn number(term: &str) -> Option<u64> {
+        if term.len() > MAX_NUMERIC_FRAGMENT || term.is_empty() {
+            return None;
+        }
+        // A leading sentinel preserves zeroes, e.g. 0001 and 01 are distinct.
+        term.bytes().try_fold(1u64, |value, digit| {
+            digit.is_ascii_digit().then(|| value * 10 + u64::from(digit - b'0'))
+        })
+    }
+
+    fn insert(&mut self, term: String, slot: u16, frequency: u32) {
+        let hit = (slot, u16::try_from(frequency).expect("bounded term frequency"));
+        match Self::number(&term) {
+            Some(number) => Self::add(self.numbers.entry(number), &mut self.lists, hit),
+            None => Self::add(self.words.entry(term.into_boxed_str()), &mut self.lists, hit),
+        }
+    }
+
+    fn add<K>(
+        entry: std::collections::hash_map::Entry<'_, K, Posting>,
+        lists: &mut Vec<Vec<Occurrence>>,
+        hit: Occurrence,
+    ) {
+        use std::collections::hash_map::Entry;
+        match entry {
+            Entry::Vacant(empty) => {
+                empty.insert(Posting::Single(hit));
+            }
+            Entry::Occupied(mut entry) => match *entry.get() {
+                Posting::Single(first) => {
+                    entry.insert(Posting::Shared(lists.len() as u32));
+                    lists.push(vec![first, hit]);
+                }
+                Posting::Shared(index) => lists[index as usize].push(hit),
+            },
+        }
+    }
+
+    fn get(&self, term: &str) -> Option<&[Occurrence]> {
+        let posting = match Self::number(term) {
+            Some(number) => self.numbers.get(&number),
+            None => self.words.get(term),
+        }?;
+        Some(match posting {
+            Posting::Single(first) => std::slice::from_ref(first),
+            Posting::Shared(index) => &self.lists[*index as usize],
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct Index {
     docs: Vec<Document>,
     body_len: Vec<u32>,
     addr_len: Vec<u32>,
-    body_postings: HashMap<String, Vec<(u32, u32)>>,
-    addr_postings: HashMap<String, Vec<(u32, u32)>>,
+    body_postings: Postings,
+    addr_postings: Postings,
     total_body: u64,
     total_addr: u64,
 }
@@ -68,6 +138,10 @@ pub fn root() -> Option<PathBuf> {
 
 pub fn index_messages(docs: Vec<Document>) -> u32 {
     INDEX.write().rebuild(docs)
+}
+
+pub fn append_messages(docs: Vec<Document>) -> u32 {
+    INDEX.write().append(docs)
 }
 
 pub fn search_messages(query: &str, limit: u32) -> Vec<Hit> {
@@ -97,36 +171,34 @@ impl Index {
 
     pub fn rebuild(&mut self, docs: Vec<Document>) -> u32 {
         *self = Index::default();
-        self.docs.reserve(docs.len().min(MAX_DOCS));
-        for doc in docs.into_iter().take(MAX_DOCS) {
-            let body = utf16::truncate_chars(&doc.body, MAX_BODY_CHARS).to_owned();
-            let address = utf16::truncate_chars(&doc.address, MAX_ADDRESS_CHARS).to_owned();
-            let (body_terms, body_total) = term_frequencies(&body);
-            let (addr_terms, addr_total) = term_frequencies(&address);
+        self.append(docs)
+    }
 
-            let doc_index = self.docs.len() as u32;
+    pub fn append(&mut self, docs: Vec<Document>) -> u32 {
+        let remaining = MAX_DOCS - self.docs.len();
+        self.docs.reserve(docs.len().min(remaining));
+        for mut doc in docs.into_iter().take(remaining) {
+            for (text, limit) in [(&mut doc.body, MAX_BODY_CHARS), (&mut doc.address, MAX_ADDRESS_CHARS)] {
+                if text.len() > limit {
+                    text.truncate(utf16::truncate_chars(text, limit).len());
+                    text.shrink_to_fit();
+                }
+            }
+            let (body_terms, body_total) = term_frequencies(&doc.body);
+            let (addr_terms, addr_total) = term_frequencies(&doc.address);
+
+            let doc_index = self.docs.len() as u16;
             self.body_len.push(body_total);
             self.addr_len.push(addr_total);
             self.total_body += body_total as u64;
             self.total_addr += addr_total as u64;
             for (term, tf) in body_terms {
-                self.body_postings
-                    .entry(term)
-                    .or_default()
-                    .push((doc_index, tf));
+                self.body_postings.insert(term, doc_index, tf);
             }
             for (term, tf) in addr_terms {
-                self.addr_postings
-                    .entry(term)
-                    .or_default()
-                    .push((doc_index, tf));
+                self.addr_postings.insert(term, doc_index, tf);
             }
-            let stored = Document {
-                body,
-                address,
-                ..doc
-            };
-            self.docs.push(stored);
+            self.docs.push(doc);
         }
         self.len()
     }
@@ -160,7 +232,7 @@ impl Index {
                 for &(doc, tf) in postings {
                     let dl = self.body_len[doc as usize] as f64;
                     let value = idf * bm25_tf(tf as f64, dl, avg_body) * BODY_WEIGHT;
-                    *scores.entry(doc).or_insert(0.0) += value;
+                    *scores.entry(u32::from(doc)).or_insert(0.0) += value;
                 }
             }
             if let Some(postings) = self.addr_postings.get(term) {
@@ -168,7 +240,7 @@ impl Index {
                 for &(doc, tf) in postings {
                     let dl = self.addr_len[doc as usize] as f64;
                     let value = idf * bm25_tf(tf as f64, dl, avg_addr) * ADDRESS_WEIGHT;
-                    *scores.entry(doc).or_insert(0.0) += value;
+                    *scores.entry(u32::from(doc)).or_insert(0.0) += value;
                 }
             }
         }
@@ -505,6 +577,45 @@ mod tests {
                 read: true,
             },
         ]
+    }
+
+    #[test]
+    fn number_keys_keep_zeroes_and_non_numeric_terms_separate() {
+        let mut terms = Postings::default();
+        for (i, term) in ["1", "01", "0001", "0", "00", "10", "1234567890123", "café", "12e3"]
+            .iter().enumerate()
+        {
+            terms.insert((*term).to_owned(), i as u16, 3);
+        }
+        assert_eq!(terms.numbers.len(), 6);
+        assert_eq!(terms.words.len(), 3);
+        assert!(terms.lists.is_empty());
+        terms.insert("01".into(), 10, 7);
+        terms.insert("01".into(), 11, 2);
+        assert_eq!(terms.get("01").unwrap(), &[(1, 3), (10, 7), (11, 2)]);
+        assert_eq!(terms.get("0001").unwrap(), &[(2, 3)]);
+        assert_eq!(terms.get("1").unwrap(), &[(0, 3)]);
+        assert!(terms.get("001").is_none());
+    }
+
+    #[test]
+    fn paged_index_preserves_order_frequencies_and_unicode_snippets() {
+        let mut rows = sample();
+        for doc in &mut rows { doc.date = 0; }
+        let mut whole = Index::default();
+        let mut paged = Index::default();
+        whole.rebuild(rows.clone());
+        for doc in rows {
+            paged.append(vec![doc]);
+        }
+        assert_eq!(whole.len(), paged.len());
+        for row in &whole.docs {
+            assert_eq!(whole.search(&row.body, 30), paged.search(&row.body, 30));
+            assert_eq!(whole.search(&row.address, 30), paged.search(&row.address, 30));
+        }
+        assert_eq!(paged.rebuild(vec![]), 0);
+        assert!(paged.body_postings.lists.is_empty());
+        assert!(paged.addr_postings.numbers.is_empty());
     }
 
     #[test]

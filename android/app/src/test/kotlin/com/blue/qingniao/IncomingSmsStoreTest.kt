@@ -50,7 +50,7 @@ class IncomingSmsStoreTest {
     @Test fun completedReceiptClearsPrivateContentAndSuppressesReplayAfterReopen() {
         val sms = message()
         assertTrue(store.enqueue(sms))
-        store.complete(sms.key)
+        store.complete(sms.key, SmsAlert.POSTED)
         reopen()
         assertFalse(store.enqueue(sms.copy(receivedAt = 9999)))
         assertFalse(store.hasPending())
@@ -90,7 +90,7 @@ class IncomingSmsStoreTest {
             for (id in 2..1030) {
                 val sms = message(id)
                 store.enqueue(sms)
-                store.complete(sms.key)
+                store.complete(sms.key, SmsAlert.POSTED)
             }
             db.setTransactionSuccessful()
         } finally {
@@ -109,5 +109,46 @@ class IncomingSmsStoreTest {
             assertTrue(it.moveToFirst())
             assertEquals(1, it.getInt(0))
         }
+    }
+
+    @Test fun statusSeparatesPendingAndCompletedWithoutExposingMessageData() {
+        val first = message()
+        val next = message(2)
+        assertEquals(0, store.status()["pending"])
+        assertNull(store.status()["receivedAt"])
+        store.enqueue(first)
+        store.complete(first.key, SmsAlert.DISABLED)
+        store.enqueue(next)
+        reopen()
+        val status = store.status()
+        assertEquals(setOf("pending", "receivedAt", "completedAt", "alert"), status.keys)
+        assertEquals(1, status["pending"])
+        assertEquals(next.receivedAt, status["receivedAt"])
+        assertNotNull(status["completedAt"])
+        assertEquals("DISABLED", status["alert"])
+        store.complete(next.key, SmsAlert.POSTED)
+        assertEquals("POSTED", store.status()["alert"])
+        assertEquals(0, store.status()["pending"])
+    }
+
+    @Test fun upgradeKeepsPendingMessagesAndCompletedReceipts() {
+        val pending = message(2)
+        val completed = message()
+        store.enqueue(completed)
+        store.enqueue(pending)
+        store.complete(completed.key, SmsAlert.POSTED)
+        with(store.writableDatabase) {
+            execSQL("CREATE TABLE old AS SELECT receipt_key,address,body,received_at,sent_at,sub_id," +
+                "service_center,protocol,reply_path,attempted_at,completed_at FROM incoming_sms")
+            execSQL("DROP TABLE incoming_sms")
+            execSQL("ALTER TABLE old RENAME TO incoming_sms")
+            version = 2
+        }
+        reopen()
+        assertEquals(pending, store.pending(pending.key))
+        assertFalse(store.enqueue(completed))
+        assertNull(store.status()["alert"])
+        store.complete(pending.key, SmsAlert.READ)
+        assertEquals("READ", store.status()["alert"])
     }
 }

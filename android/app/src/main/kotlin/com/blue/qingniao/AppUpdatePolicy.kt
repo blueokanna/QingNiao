@@ -34,4 +34,18 @@ internal object AppUpdatePolicy {
 
     fun compatibleVersion(installed: Long, candidate: Long) =
         candidate > installed && candidate <= 2_100_000_000L
+
+    // CI and local builds can have different code sequences. Do not offer an
+    // older release on startup just because CI assigned it a larger code.
+    fun olderRelease(installedName: String?, candidateName: String): Boolean {
+        val current = installedName?.split('.') ?: return false
+        val next = candidateName.split('.')
+        if (current.size != 3 || next.size != 3) return false
+        for (i in current.indices) {
+            val a = current[i].toLongOrNull() ?: return false
+            val b = next[i].toLongOrNull() ?: return false
+            if (a != b) return b < a
+        }
+        return false
+    }
 }

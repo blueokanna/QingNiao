@@ -1,3 +1,5 @@
 <resources>
-    <color name="launch_surface">#101510</color>
+    <color name="launch_surface">#0E1513</color>
+    <color name="launch_bird">#A4F3DE</color>
+    <color name="launch_wing">#34BEA3</color>
 </resources>

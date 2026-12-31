@@ -74,7 +74,7 @@ class Rustup {
 
   Rustup() : _installedToolchains = _getInstalledToolchains();
 
-  bool _matchesRequestedToolchain({
+  static bool _matchesRequestedToolchain({
     required String installedName,
     required String requestedToolchain,
   }) =>
@@ -99,14 +99,22 @@ class Rustup {
 
     final res = runCommand("rustup", ['toolchain', 'list']);
 
-    // To list all non-custom toolchains, we need to filter out lines that
-    // don't start with "stable", "beta", or "nightly".
-    final nonCustom = RegExp(r'^(stable|beta|nightly)');
+    // rustup also lists pinned releases as e.g. 1.99.1-x86_64-pc-windows-msvc.
+    // Ignoring an installed release forces a network install on every Android build.
+    final nonCustom = RegExp(r'^(stable|beta|nightly|\d+\.\d+\.\d+)(?:-|$)');
+    final requested = Platform.environment['CARGOKIT_RUST_TOOLCHAIN'];
     final lines = res.stdout
         .toString()
         .split('\n')
-        .where((e) => e.isNotEmpty && nonCustom.hasMatch(e))
+        .map((line) => line.trim())
+        .where(nonCustom.hasMatch)
         .map(extractToolchainName)
+        .where((name) =>
+            requested == null ||
+            _matchesRequestedToolchain(
+              installedName: name,
+              requestedToolchain: requested,
+            ))
         .toList(growable: true);
 
     return lines
@@ -130,6 +138,7 @@ class Rustup {
     final lines = res.stdout
         .toString()
         .split('\n')
+        .map((line) => line.trim())
         .where((e) => e.isNotEmpty)
         .toList(growable: true);
     return lines;

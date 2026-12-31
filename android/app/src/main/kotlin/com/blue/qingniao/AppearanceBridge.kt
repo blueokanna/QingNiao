@@ -61,6 +61,7 @@ class AppearanceBridge(private val activity: Activity) {
                     "sdk" to Build.VERSION.SDK_INT,
                     "packageName" to activity.packageName,
                     "smsComponentsReady" to SmsAccess.hasRequiredComponents(activity),
+                    "hardwareAccelerated" to activity.window.decorView.isHardwareAccelerated,
                     "notificationsEnabled" to activity.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
                     "messageAlertsEnabled" to Notifications.userEnabled(activity),
                     "messageChannels" to Notifications.channelStatus(activity),

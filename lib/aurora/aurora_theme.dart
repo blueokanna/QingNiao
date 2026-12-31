@@ -39,8 +39,7 @@ class AuroraColors extends ThemeExtension<AuroraColors> {
     required this.glassStrong,
     required this.incomingBubble,
     required this.incomingText,
-    required this.outgoingA,
-    required this.outgoingB,
+    required this.outgoingBubble,
     required this.outgoingText,
     required this.navSurface,
     required this.star,
@@ -59,19 +58,12 @@ class AuroraColors extends ThemeExtension<AuroraColors> {
   final Color glassStrong;
   final Color incomingBubble;
   final Color incomingText;
-  final Color outgoingA;
-  final Color outgoingB;
+  final Color outgoingBubble;
   final Color outgoingText;
   final Color navSurface;
   final Color star;
 
   List<Color> get aurora => [auroraA, auroraB, auroraC];
-
-  LinearGradient get outgoingGradient => LinearGradient(
-    colors: [outgoingA, outgoingB],
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-  );
 
   LinearGradient get heroGradient => LinearGradient(
     colors: [auroraA, auroraB],
@@ -94,8 +86,7 @@ class AuroraColors extends ThemeExtension<AuroraColors> {
     Color? glassStrong,
     Color? incomingBubble,
     Color? incomingText,
-    Color? outgoingA,
-    Color? outgoingB,
+    Color? outgoingBubble,
     Color? outgoingText,
     Color? navSurface,
     Color? star,
@@ -114,8 +105,7 @@ class AuroraColors extends ThemeExtension<AuroraColors> {
       glassStrong: glassStrong ?? this.glassStrong,
       incomingBubble: incomingBubble ?? this.incomingBubble,
       incomingText: incomingText ?? this.incomingText,
-      outgoingA: outgoingA ?? this.outgoingA,
-      outgoingB: outgoingB ?? this.outgoingB,
+      outgoingBubble: outgoingBubble ?? this.outgoingBubble,
       outgoingText: outgoingText ?? this.outgoingText,
       navSurface: navSurface ?? this.navSurface,
       star: star ?? this.star,
@@ -139,8 +129,7 @@ class AuroraColors extends ThemeExtension<AuroraColors> {
       glassStrong: Color.lerp(glassStrong, other.glassStrong, t)!,
       incomingBubble: Color.lerp(incomingBubble, other.incomingBubble, t)!,
       incomingText: Color.lerp(incomingText, other.incomingText, t)!,
-      outgoingA: Color.lerp(outgoingA, other.outgoingA, t)!,
-      outgoingB: Color.lerp(outgoingB, other.outgoingB, t)!,
+      outgoingBubble: Color.lerp(outgoingBubble, other.outgoingBubble, t)!,
       outgoingText: Color.lerp(outgoingText, other.outgoingText, t)!,
       navSurface: Color.lerp(navSurface, other.navSurface, t)!,
       star: Color.lerp(star, other.star, t)!,
@@ -345,9 +334,20 @@ ThemeData buildAuroraTheme({
   final border = RoundedSuperellipseBorder(
     borderRadius: BorderRadius.circular(radius),
   );
-  final buttonBorder = RoundedSuperellipseBorder(
-    borderRadius: BorderRadius.circular(22),
+  // Material 3 Expressive: round at rest, square off under the finger.
+  final buttonShape = WidgetStateProperty.resolveWith<OutlinedBorder>(
+    (states) => RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(
+        states.contains(WidgetState.pressed) ? 12 : 32,
+      ),
+    ),
   );
+  ButtonStyle expressive(ButtonStyle style) =>
+      style.copyWith(shape: buttonShape, animationDuration: AuroraMotion.fast);
+  // A fixed brand swatch can be too light or too dark as text on a surface.
+  final actionText = dark
+      ? scheme.primaryFixedDim
+      : scheme.onPrimaryFixedVariant;
 
   return ThemeData(
     useMaterial3: true,
@@ -398,6 +398,40 @@ ThemeData buildAuroraTheme({
       ),
     ),
     dividerColor: aurora.hairline,
+    navigationBarTheme: NavigationBarThemeData(
+      indicatorColor: scheme.secondaryContainer,
+      indicatorShape: const StadiumBorder(),
+      labelTextStyle: WidgetStateProperty.resolveWith((states) {
+        final selected = states.contains(WidgetState.selected);
+        return textTheme.labelMedium?.copyWith(
+          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
+        );
+      }),
+    ),
+    navigationRailTheme: NavigationRailThemeData(
+      backgroundColor: scheme.surfaceContainerLow,
+      indicatorColor: scheme.secondaryContainer,
+      indicatorShape: const StadiumBorder(),
+      selectedLabelTextStyle: textTheme.labelLarge?.copyWith(
+        color: scheme.onSurface,
+      ),
+      unselectedLabelTextStyle: textTheme.labelLarge?.copyWith(
+        color: scheme.onSurfaceVariant,
+      ),
+    ),
+    searchBarTheme: SearchBarThemeData(
+      shape: WidgetStateProperty.resolveWith(
+        (states) => RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(
+            states.contains(WidgetState.focused) ? 18 : 32,
+          ),
+        ),
+      ),
+      hintStyle: WidgetStatePropertyAll(
+        textTheme.bodyLarge?.copyWith(color: scheme.onSurfaceVariant),
+      ),
+    ),
     visualDensity: VisualDensity.standard,
     extensions: [aurora],
     pageTransitionsTheme: AuroraPageTransitionsTheme(),
@@ -457,39 +491,39 @@ ThemeData buildAuroraTheme({
       actionTextColor: scheme.inversePrimary,
     ),
     filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(
-        minimumSize: const Size(56, 52),
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-        shape: buttonBorder,
-        elevation: 0,
-        textStyle: textTheme.labelLarge,
+      style: expressive(
+        FilledButton.styleFrom(
+          minimumSize: const Size(56, 52),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+          elevation: 0,
+          textStyle: textTheme.labelLarge,
+        ),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size(56, 52),
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-        shape: buttonBorder,
-        side: BorderSide(color: aurora.hairline),
-        textStyle: textTheme.labelLarge,
+      style: expressive(
+        OutlinedButton.styleFrom(
+          foregroundColor: actionText,
+          minimumSize: const Size(56, 52),
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+          side: BorderSide(color: scheme.outline),
+          textStyle: textTheme.labelLarge,
+        ),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(
-        minimumSize: const Size(40, 44),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(18),
+      style: expressive(
+        TextButton.styleFrom(
+          foregroundColor: actionText,
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          textStyle: textTheme.labelLarge,
         ),
-        textStyle: textTheme.labelLarge,
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(18),
-        ),
-        padding: const EdgeInsets.all(10),
+      style: expressive(
+        IconButton.styleFrom(padding: const EdgeInsets.all(10)),
       ),
     ),
     floatingActionButtonTheme: FloatingActionButtonThemeData(
@@ -584,8 +618,16 @@ ThemeData buildAuroraTheme({
             ? scheme.primary
             : aurora.glassStrong,
       ),
-      trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
-      thumbIcon: const WidgetStatePropertyAll(null),
+      trackOutlineColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? Colors.transparent
+            : scheme.outline,
+      ),
+      thumbIcon: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? Icon(Icons.check_rounded, size: 16, color: scheme.primary)
+            : null,
+      ),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(
       // Flutter still exposes the pre-2024 indicator as an opt-out default.
@@ -659,14 +701,10 @@ AuroraColors _auroraColors(ColorScheme scheme, bool dark) {
             Colors.white,
           ),
     incomingText: scheme.onSurface,
-    outgoingA: dark ? _lift(scheme.primaryContainer, .04) : scheme.primary,
-    outgoingB: dark
-        ? _lift(
-            Color.lerp(scheme.primaryContainer, scheme.secondaryContainer, .6)!,
-            .04,
-          )
-        : Color.lerp(scheme.primary, scheme.secondary, .55)!,
-    outgoingText: dark ? scheme.onPrimaryContainer : scheme.onPrimary,
+    outgoingBubble: dark
+        ? scheme.primaryFixedDim
+        : scheme.onPrimaryFixedVariant,
+    outgoingText: dark ? scheme.onPrimaryFixed : scheme.primaryFixed,
     navSurface: Color.alphaBlend(
       (dark
           ? Colors.white.withValues(alpha: .08)

@@ -71,7 +71,15 @@ pub fn engine_init(data_dir: String) -> bool {
 }
 
 pub fn index_messages(docs: Vec<SearchDoc>) -> u32 {
-    let documents: Vec<search::Document> = docs
+    search::index_messages(documents(docs))
+}
+
+pub fn append_messages(docs: Vec<SearchDoc>) -> u32 {
+    search::append_messages(documents(docs))
+}
+
+fn documents(docs: Vec<SearchDoc>) -> Vec<search::Document> {
+    docs
         .into_iter()
         .map(|doc| search::Document {
             id: doc.id,
@@ -81,8 +89,7 @@ pub fn index_messages(docs: Vec<SearchDoc>) -> u32 {
             date: doc.date,
             read: doc.read,
         })
-        .collect();
-    search::index_messages(documents)
+        .collect()
 }
 
 pub fn search_messages(query: String, limit: u32) -> Vec<SearchHit> {

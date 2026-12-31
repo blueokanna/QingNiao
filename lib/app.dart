@@ -111,6 +111,7 @@ class _QingniaoAppState extends State<QingniaoApp>
       widget.settings.refreshSystemSeed();
     } else {
       AuroraEngine.instance.pause();
+      if (state == AppLifecycleState.paused) didHaveMemoryPressure();
     }
   }
 
@@ -149,7 +150,7 @@ class _QingniaoAppState extends State<QingniaoApp>
             child: MaterialApp(
               navigatorKey: _navigatorKey,
               scaffoldMessengerKey: _messengerKey,
-              title: tr("Qingniao"),
+              onGenerateTitle: (_) => tr('Qingniao'),
               debugShowCheckedModeBanner: false,
               locale: settings.localeCode == 'system'
                   ? null
@@ -278,6 +279,9 @@ class _RootGateState extends State<RootGate> {
 
   @override
   Widget build(BuildContext context) {
+    // A lazy catalog can finish after the settings notification. Rebuild the
+    // mounted shell when Flutter publishes the new locale, including LTR to LTR.
+    Localizations.localeOf(context);
     return HomeShell(repository: widget.repository, hub: _hub);
   }
 }

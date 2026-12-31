@@ -57,6 +57,12 @@ abstract final class MessageFormat {
 
   static String phone(String address) => address;
 
+  static String outgoingBody(String input, String signature) {
+    final body = input.trim();
+    final suffix = signature.trim();
+    return body.isEmpty || suffix.isEmpty ? body : '$body\n\n$suffix';
+  }
+
   static String initials(String value) {
     final trimmed = value.trim();
     if (trimmed.isEmpty) return '?';
@@ -70,45 +76,65 @@ abstract final class MessageFormat {
     return '${(value / 1024 / 1024).toStringAsFixed(1)} MB';
   }
 
-  static const _gsmExtended = '^{}\\[~]|€\f';
-  static const _gsmAccents = '¤£¥èéùìòÇØøÅåΔΦΓΛΩΠΨΣΘΞÆæßÉ¡ÄÖÑÜ§¿äöñüà';
+  static final _gsmExtended = '^{}\\[~]|€\f'.codeUnits.toSet();
+  static final _gsmAccents = '¤£¥èéùìòÇØøÅåΔΦΓΛΩΠΨΣΘΞÆæßÉ¡ÄÖÑÜ§¿äöñüà'.codeUnits
+      .toSet();
 
   static SegmentInfo segment(String body) {
-    var gsm = true;
     var septets = 0;
-    var utf16 = 0;
-    for (final rune in body.runes) {
-      utf16 += rune > 0xFFFF ? 2 : 1;
-      final character = String.fromCharCode(rune);
-      final extended = _gsmExtended.contains(character);
-      final basic =
-          rune == 10 ||
-          rune == 13 ||
-          (rune >= 32 && rune <= 126 && rune != 96) ||
-          _gsmAccents.contains(character);
-      if (!basic && !extended) {
-        gsm = false;
+    var parts = 1;
+    var free = 153;
+    for (var i = 0; i < body.length; i++) {
+      final unit = body.codeUnitAt(i);
+      final extended = _gsmExtended.contains(unit);
+      if (!extended &&
+          unit != 10 &&
+          unit != 13 &&
+          !(unit >= 32 && unit <= 126 && unit != 96) &&
+          !_gsmAccents.contains(unit)) {
+        return _unicodeSegments(body);
       }
-      septets += extended ? 2 : 1;
+      // An escape and its extension character must stay in the same part.
+      final cost = extended ? 2 : 1;
+      if (cost > free) {
+        parts++;
+        free = 153;
+      }
+      free -= cost;
+      septets += cost;
     }
-    if (gsm) {
-      final per = septets <= 160 ? 160 : 153;
-      final segments = (septets / per).ceil();
-      return SegmentInfo(
-        encoding: 'GSM-7',
-        segments: segments,
-        length: body.length,
-        remaining: segments == 0 ? per : segments * per - septets,
-        perSegment: per,
-      );
+    final single = septets <= 160;
+    return SegmentInfo(
+      encoding: 'GSM-7',
+      segments: body.isEmpty
+          ? 0
+          : single
+          ? 1
+          : parts,
+      length: body.length,
+      remaining: single ? 160 - septets : free,
+      perSegment: single ? 160 : 153,
+    );
+  }
+
+  static SegmentInfo _unicodeSegments(String body) {
+    final per = body.length <= 70 ? 70 : 67;
+    var parts = 1;
+    var start = 0;
+    while (start + per < body.length) {
+      start += per;
+      // Android moves a split supplementary character to the next message.
+      if (body.codeUnitAt(start - 1) & 0xfc00 == 0xd800 &&
+          body.codeUnitAt(start) & 0xfc00 == 0xdc00) {
+        start--;
+      }
+      parts++;
     }
-    final per = utf16 <= 70 ? 70 : 67;
-    final segments = utf16 == 0 ? 1 : (utf16 / per).ceil();
     return SegmentInfo(
       encoding: 'UCS-2',
-      segments: segments,
+      segments: parts,
       length: body.length,
-      remaining: segments * per - utf16,
+      remaining: per - (body.length - start),
       perSegment: per,
     );
   }

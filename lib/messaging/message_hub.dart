@@ -29,6 +29,7 @@ class MessageHub extends ChangeNotifier {
   Timer? _debounce;
   Timer? _changeTimer;
   Future<void>? _refreshFuture;
+  Completer<void>? _resumeRefresh;
   bool _reloadRequested = true;
   bool _viewRequested = false;
   bool _indexDirty = true;
@@ -75,7 +76,6 @@ class MessageHub extends ChangeNotifier {
 
   void start() {
     if (_disposed || _subscription != null) return;
-    unawaited(repository.initEngine());
     _subscription = repository.changes.listen(
       (event) {
         if (_disposed) return;
@@ -117,8 +117,28 @@ class MessageHub extends ChangeNotifier {
       _reloadRequested = true;
     } else {
       // Also catches messages received while the activity/event sink was gone.
-      unawaited(refresh(silent: true));
+      final pending = _resumeRefresh;
+      _resumeRefresh = null;
+      final snapshot = refresh(silent: true);
+      pending?.complete(snapshot);
     }
+  }
+
+  // Android may deliver a notification intent before the window has focus.
+  // A normal refresh returns early in the background. Keep the one-shot intent
+  // waiting for the resume snapshot, including if focus was lost mid-query.
+  Future<bool> refreshForNotification() async {
+    await refresh(silent: true);
+    while (!_disposed && !_foreground) {
+      await (_resumeRefresh ??= Completer<void>()).future;
+    }
+    return !_disposed && access.ready && error == null;
+  }
+
+  void releaseSearchIndex() {
+    _dataRevision++;
+    _indexDirty = true;
+    unawaited(repository.releaseSearchIndex());
   }
 
   void search(String value) {
@@ -126,6 +146,7 @@ class MessageHub extends ChangeNotifier {
     query = value;
     _debounce?.cancel();
     if (value.trim().isEmpty) {
+      releaseSearchIndex();
       _applyLocalFilter();
       unawaited(_requestRefresh(reload: false));
     } else {
@@ -187,6 +208,7 @@ class MessageHub extends ChangeNotifier {
             if (_disposed || !_foreground) break;
             access = nextAccess;
             if (!nextAccess.ready) {
+              releaseSearchIndex();
               threads = const [];
               allThreads = const [];
               sims = const [];
@@ -235,25 +257,30 @@ class MessageHub extends ChangeNotifier {
     String requestedQuery,
     String requestedFilter,
   ) async {
-    // Native search covers message bodies; use analyzed snapshot objects when
-    // available instead of analyzing the same preview for every keystroke.
-    final rows = await repository.conversations(
-      query: requestedQuery,
-      filter: requestedFilter == 'otp' ? 'all' : requestedFilter,
-    );
-    if (_disposed || !_foreground) return const [];
-    final byId = {for (final thread in allThreads) thread.threadId: thread};
-    final direct = rows
-        .map((thread) => byId[thread.threadId] ?? thread)
-        .where((thread) => _matchesFilter(thread, requestedFilter))
+    // Use the analyzed inbox for names, labels, counters and filters. The
+    // provider only sends IDs of conversations with a matching message.
+    final ids = await repository.matchingThreadIds(requestedQuery);
+    if (_disposed || !_foreground || query.trim() != requestedQuery) {
+      return const [];
+    }
+    final needle = requestedQuery.toLowerCase();
+    final direct = allThreads
+        .where(
+          (thread) =>
+              _matchesFilter(thread, requestedFilter) &&
+              (ids.contains(thread.threadId) ||
+                  thread.displayName.toLowerCase().contains(needle)),
+        )
         .toList(growable: false);
     try {
       if (!await repository.initEngine()) return direct;
-      if (_disposed || !_foreground) return const [];
+      if (_disposed || !_foreground || query.trim() != requestedQuery) {
+        return const [];
+      }
       if (_indexDirty) {
         final revision = _dataRevision;
         final indexed = await repository.indexSearchCorpus();
-        _indexDirty = revision != _dataRevision;
+        _indexDirty = indexed == 0 || revision != _dataRevision;
         if (indexed == 0 || _disposed || !_foreground) return direct;
       }
       final hits = await repository.searchMessagesRust(
@@ -324,6 +351,9 @@ class MessageHub extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _resumeRefresh?.complete();
+    _resumeRefresh = null;
+    releaseSearchIndex();
     _debounce?.cancel();
     _changeTimer?.cancel();
     _subscription?.cancel();

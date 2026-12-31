@@ -58,12 +58,8 @@ object SimSubscriptions {
     }
 
     internal fun incomingId(context: Context, intent: Intent): Int {
-        val explicit = listOf(
-            intent.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, -1),
-            intent.getIntExtra("subscription", -1),
-            intent.getIntExtra("subscription_id", -1),
-            intent.getIntExtra("sub_id", -1),
-        )
+        val explicit = intent.indices(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX,
+            "subscription", "subscription_id", "sub_id")
         // Never turn a valid but removed subscription into the current card in its old slot.
         explicit.firstOrNull(SmsSubscriptionIdentity::validId)?.let { return it }
         val slot = incomingSlot(intent)
@@ -71,11 +67,24 @@ object SimSubscriptions {
             if (slot >= 0) active(context).map { it.subscriptionId to it.simSlotIndex } else emptyList())
     }
 
-    internal fun incomingSlot(intent: Intent): Int = listOf(
-        intent.getIntExtra(SubscriptionManager.EXTRA_SLOT_INDEX, -1),
-        intent.getIntExtra("slot", -1),
-        intent.getIntExtra("slotId", -1),
-    ).firstOrNull { it >= 0 && it != Int.MAX_VALUE } ?: -1
+    internal fun incomingSlot(intent: Intent): Int = intent.indices(
+        SubscriptionManager.EXTRA_SLOT_INDEX, "slot", "slotId",
+    ).firstOrNull() ?: SmsSubscriptionIdentity.UNKNOWN
+
+    // SMS_DELIVER documents a long "subscription". The same modem can send an int
+    // in SMS_RECEIVED. Inspect the actual type without truncation or Bundle warnings.
+    @Suppress("DEPRECATION")
+    private fun Intent.indices(vararg keys: String): List<Int> {
+        val values = extras ?: return emptyList()
+        return keys.mapNotNull { key ->
+            when (val value = values.get(key)) {
+                is Int -> value
+                is Long -> value.takeIf { it in 0L until Int.MAX_VALUE.toLong() }?.toInt()
+                is String -> value.trim().toIntOrNull()
+                else -> null
+            }?.takeIf(SmsSubscriptionIdentity::validId)
+        }
+    }
 
     internal fun notificationLabel(context: Context, subscriptionId: Int): String {
         if (!SmsSubscriptionIdentity.validId(subscriptionId)) return "SMS"

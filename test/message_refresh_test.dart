@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qingniao/messaging/message_hub.dart';
+import 'package:qingniao/messaging/mms_screen.dart';
 import 'package:qingniao/messaging/models.dart';
 
 import 'support/fixture_message_repository.dart';
@@ -11,11 +13,22 @@ class _RefreshRepository extends FixtureMessageRepository {
   int fullReads = 0;
   int analyses = 0;
   int simReads = 0;
+  int mmsReads = 0;
   Completer<void>? readGate;
   Completer<void>? searchGate;
 
   @override
   Stream<String> get changes => events.stream;
+
+  @override
+  Future<List<Map<String, dynamic>>> records(
+    String method, [
+    Map<String, dynamic>? arguments,
+  ]) async {
+    expect(method, 'mmsMessages');
+    mmsReads++;
+    return const [];
+  }
 
   @override
   Future<List<ThreadSummary>> conversations({
@@ -51,6 +64,31 @@ class _RefreshRepository extends FixtureMessageRepository {
 }
 
 void main() {
+  testWidgets(
+    'MMS refreshes once on resume without a synthetic provider event',
+    (tester) async {
+      final repository = _RefreshRepository();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(
+        MaterialApp(home: MmsScreen(repository: repository)),
+      );
+      await tester.pump();
+      repository.events.add('intent');
+      repository.events.add('sync');
+      await tester.pump();
+      expect(repository.mmsReads, 1);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(repository.mmsReads, 2);
+      repository.events.add('messages');
+      await tester.pump();
+      expect(repository.mmsReads, 3);
+      await tester.pumpWidget(const SizedBox());
+      await repository.events.close();
+    },
+  );
+
   testWidgets('An unavailable inbox keeps the last successful result', (
     tester,
   ) async {

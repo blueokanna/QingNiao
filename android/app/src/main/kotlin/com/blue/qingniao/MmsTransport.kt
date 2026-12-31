@@ -10,7 +10,6 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Telephony
 import android.telephony.SmsManager
-import android.telephony.SubscriptionManager
 import com.google.android.mms.pdu_alt.*
 import java.io.File
 import java.util.UUID
@@ -83,7 +82,7 @@ object MmsTransport {
         val savedId = ContentUris.parseId(saved)
         val row = context.contentResolver.query(
             Telephony.Mms.CONTENT_URI,
-            arrayOf("thread_id", "sub_id", "subject"),
+            arrayOf("thread_id", "sub_id", Telephony.Mms.SUBJECT),
             "_id=?",
             arrayOf(savedId.toString()),
             null,
@@ -111,21 +110,7 @@ object MmsTransport {
     }
 
     private fun mmsAddress(context: Context, id: Long): String? = try {
-        context.contentResolver.query(
-            Uri.parse("content://mms/$id/addr"),
-            arrayOf("address"),
-            "type=137",
-            null,
-            null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
-        } ?: context.contentResolver.query(
-            Uri.parse("content://mms/$id/addr"),
-            arrayOf("address"),
-            null,
-            null,
-            null,
-        )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        MmsAddresses.read(context.contentResolver, id).sender
     } catch (_: Exception) {
         null
     }
@@ -180,7 +165,8 @@ object MmsTransport {
             }
             content.addPart(PduPart().apply { contentType = type.toByteArray(); contentLocation = "attachment".toByteArray(); data = bytes })
             val tag = when { type.startsWith("image/") -> "img"; type.startsWith("audio/") -> "audio"; else -> "video" }
-            val smil = "<smil><body><par><text src=\"message.txt\"/><$tag src=\"attachment\"/></par></body></smil>"
+            val caption = if (text.isEmpty()) "" else "<text src=\"message.txt\"/>"
+            val smil = "<smil><body><par>$caption<$tag src=\"attachment\"/></par></body></smil>"
             content.addPart(0, PduPart().apply { contentType = "application/smil".toByteArray(); contentLocation = "smil.xml".toByteArray(); data = smil.toByteArray() })
         }
         val request = SendReq().apply {
@@ -206,7 +192,7 @@ class IncomingMmsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION) return
         val data = intent.getByteArrayExtra("data") ?: return
-        val subscription = intent.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, intent.getIntExtra("subscription", -1))
+        val subscription = SimSubscriptions.incomingId(context, intent)
         val pending = goAsync()
         MessageIo.receiverExecutor.execute {
             try { MmsTransport.receive(context, data, subscription) }

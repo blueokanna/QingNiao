@@ -93,30 +93,31 @@ object Notifications {
         }
     }
 
-    fun showSms(
+    internal fun showSms(
         context: Context,
         address: String,
         body: String,
         subscriptionId: Int,
         threadId: Long,
         allowMessageActions: Boolean = true,
-    ) {
+    ): SmsAlert {
         val prefs = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
-        if (!AppPrefs.bool(prefs, "notifications", true)) return
+        if (!AppPrefs.bool(prefs, "notifications", true)) return SmsAlert.DISABLED
         val preview = AppPrefs.bool(prefs, "preview", true)
         val manager = context.getSystemService(NotificationManager::class.java)
-        if (!manager.areNotificationsEnabled()) return
+        if (!manager.areNotificationsEnabled()) return SmsAlert.DISABLED
         // Blocking suppresses alerts, not the durable inbox copy; unblocking restores visibility.
         AuroraStore(context).use { store ->
-            if (store.isBlocked(address) || (threadId >= 0 && store.isMuted(threadId))) return
+            if (store.isBlocked(address) || (threadId >= 0 && store.isMuted(threadId))) return SmsAlert.FILTERED
         }
-        val channel = messageChannel(context, manager, subscriptionId) ?: return
+        val channel = messageChannel(context, manager, subscriptionId) ?: return SmsAlert.DISABLED
 
         val identity = MessageNotificationIdentity.of(address, subscriptionId)
         val id = identity.id
         val open = NotificationEntry.open(context)
             .setData(Uri.parse(identity.actionUri("open")))
             .putExtra("address", address)
+            .putExtra("threadId", threadId)
         val contentIntent = PendingIntent.getActivity(
             context,
             id,
@@ -125,53 +126,61 @@ object Notifications {
         )
 
         val text = if (preview) body else LocalizedResources.text(context, R.string.notification_new_message)
-        val otp = if (preview) extractOtp(context, body) else null
-        val builder = Notification.Builder(context, channel.id)
+        fun basic() = Notification.Builder(context, channel.id)
             .setSmallIcon(R.drawable.ic_stat_message)
-            .setSubText(channel.name)
             .addExtras(android.os.Bundle().apply { putString(EXTRA_ADDRESS, address) })
             .setContentTitle(address)
             .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
-            .setGroup(GROUP)
-            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
 
-        if (allowMessageActions) {
-            builder.addAction(replyAction(context, identity, address, subscriptionId))
-        }
-        if (otp != null) builder.addAction(copyAction(context, identity, otp))
-        if (allowMessageActions) builder.addAction(readAction(context, identity, address, threadId))
-
-        val promoted = allowMessageActions && channel.importance > NotificationManager.IMPORTANCE_MIN &&
-            AppPrefs.bool(prefs, "fluidCloud", true) && promotionActive(context)
-        if (promoted && Build.VERSION.SDK_INT >= 36) {
-            builder.setOngoing(true).setAutoCancel(false)
-                .setShortCriticalText(if (otp != null) "OTP" else "SMS")
-                .addExtras(android.os.Bundle().apply { putBoolean(REQUEST_PROMOTION, true) })
-            if (!runCatching { builder.build().hasPromotableCharacteristics() }.getOrDefault(false)) {
-                builder.setOngoing(false).setAutoCancel(true).setShortCriticalText(null)
-                builder.addExtras(android.os.Bundle().apply { putBoolean(REQUEST_PROMOTION, false) })
-            }
-        }
-
-        val summary = Notification.Builder(context, channel.id)
-            .setSmallIcon(R.drawable.ic_stat_message)
-            .setContentTitle(LocalizedResources.text(context, R.string.app_name))
-            .setContentText(LocalizedResources.text(context, R.string.notification_new_message))
-            .setContentIntent(PendingIntent.getActivity(context, SUMMARY_ID, NotificationEntry.open(context), PendingIntent.FLAG_IMMUTABLE))
-            .setGroup(GROUP)
-            .setGroupSummary(true)
-            .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
-            .build()
         try {
+            val otp = if (preview) extractOtp(context, body) else null
+            val builder = basic().setSubText(channel.name)
+                .setStyle(Notification.BigTextStyle().bigText(text))
+                .setGroup(GROUP)
+                .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+            if (allowMessageActions) builder.addAction(replyAction(context, identity, address, subscriptionId))
+            if (otp != null) builder.addAction(copyAction(context, identity, otp))
+            if (allowMessageActions) builder.addAction(readAction(context, identity, address, threadId))
+
+            val promoted = allowMessageActions && channel.importance > NotificationManager.IMPORTANCE_MIN &&
+                AppPrefs.bool(prefs, "fluidCloud", true) && promotionActive(context)
+            if (promoted && Build.VERSION.SDK_INT >= 36) {
+                builder.setOngoing(true).setAutoCancel(false)
+                    .setShortCriticalText(if (otp != null) "OTP" else "SMS")
+                    .addExtras(android.os.Bundle().apply { putBoolean(REQUEST_PROMOTION, true) })
+                if (!runCatching { builder.build().hasPromotableCharacteristics() }.getOrDefault(false)) {
+                    builder.setOngoing(false).setAutoCancel(true).setShortCriticalText(null)
+                    builder.addExtras(android.os.Bundle().apply { putBoolean(REQUEST_PROMOTION, false) })
+                }
+            }
             manager.notify(identity.tag, id, builder.build())
-            manager.notify(SUMMARY_ID, summary)
-        } catch (_: SecurityException) {
+        } catch (_: RuntimeException) {
+            // A vendor may reject live updates or one of the actions. Keep the same
+            // identity, channel, lock-screen visibility and preview policy.
+            if (!manager.areNotificationsEnabled()) return SmsAlert.DISABLED
+            manager.notify(identity.tag, id, basic().build())
+            return SmsAlert.POSTED
         }
+
+        try {
+            val summary = Notification.Builder(context, channel.id)
+                .setSmallIcon(R.drawable.ic_stat_message)
+                .setContentTitle(LocalizedResources.text(context, R.string.app_name))
+                .setContentText(LocalizedResources.text(context, R.string.notification_new_message))
+                .setContentIntent(PendingIntent.getActivity(context, SUMMARY_ID, NotificationEntry.open(context), PendingIntent.FLAG_IMMUTABLE))
+                .setGroup(GROUP)
+                .setGroupSummary(true)
+                .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+                .build()
+            manager.notify(SUMMARY_ID, summary)
+        } catch (_: RuntimeException) {
+            // The individual notification was already accepted.
+        }
+        return SmsAlert.POSTED
     }
 
     private fun replyAction(context: Context, identity: MessageNotificationIdentity, address: String,

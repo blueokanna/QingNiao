@@ -20,11 +20,18 @@
     <uses-permission android:name="android.permission.READ_CELL_BROADCASTS" />
     <uses-feature android:name="android.hardware.telephony" android:required="true" />
     <queries>
+        <!-- Resolve only the vendor settings pages used by the startup shortcut. -->
+        <package android:name="com.oplus.battery" />
+        <package android:name="com.coloros.safecenter" />
+        <package android:name="com.oneplus.security" />
+        <package android:name="com.coloros.oppoguardelf" />
         <intent><action android:name="android.intent.action.SENDTO" /><data android:scheme="smsto" /></intent>
+        <intent><action android:name="android.intent.action.MANAGE_DEFAULT_APP" /></intent>
         <!-- Telephony.Sms.getDefaultSmsPackage requires visibility of SMS delivery handlers. -->
         <intent><action android:name="android.provider.Telephony.SMS_DELIVER" /></intent>
     </queries>
-    <application android:supportsRtl="true" android:localeConfig="@xml/locales_config" android:label="@string/app_name" android:name=".QingniaoApplication" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:enableOnBackInvokedCallback="true" android:dataExtractionRules="@xml/message_data_extraction_rules" android:usesCleartextTraffic="false">
+    <application android:supportsRtl="true" android:localeConfig="@xml/locales_config" android:label="@string/app_name" android:name=".QingniaoApplication" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:enableOnBackInvokedCallback="true" android:dataExtractionRules="@xml/message_data_extraction_rules" android:usesCleartextTraffic="false"
+        android:hardwareAccelerated="true" android:appCategory="social">
         <activity android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:taskAffinity="" android:theme="@style/LaunchTheme" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" android:hardwareAccelerated="true" android:windowSoftInputMode="adjustResize">
             <meta-data android:name="io.flutter.embedding.android.NormalTheme" android:resource="@style/NormalTheme" />
             <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
@@ -61,6 +68,7 @@
         <receiver android:name=".IncomingSmsReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS"><intent-filter><action android:name="android.provider.Telephony.SMS_DELIVER" /></intent-filter></receiver>
         <receiver android:name=".SmsReceivedReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS"><intent-filter><action android:name="android.provider.Telephony.SMS_RECEIVED" /></intent-filter></receiver>
         <service android:name=".IncomingSmsRecoveryService" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver android:name=".IncomingSmsRetryReceiver" android:exported="false" />
         <!-- All three actions are protected system broadcasts, including role changes from telephony. -->
         <receiver android:name=".IncomingSmsRecoveryReceiver" android:exported="true">
             <intent-filter>
@@ -94,6 +102,8 @@
         <provider android:name="com.google.firebase.provider.FirebaseInitProvider" android:authorities="${applicationId}.firebaseinitprovider" tools:node="remove" />
         <meta-data android:name="firebase_messaging_installation_id_enabled" android:value="true" />
         <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_message" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/launcher_background" />
         <meta-data android:name="firebase_analytics_collection_enabled" android:value="false" />
         <meta-data android:name="flutterEmbedding" android:value="2" />
         <meta-data android:name="io.flutter.embedding.android.EnableImpeller" android:value="true" />

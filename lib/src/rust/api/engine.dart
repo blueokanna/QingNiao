@@ -7,6 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+// These functions are ignored because they are not marked as `pub`: `documents`
+
 Future<List<MessageAnalysis>> analyzeMessages({required List<String> bodies}) =>
     RustLib.instance.api.crateApiEngineAnalyzeMessages(bodies: bodies);
 
@@ -15,6 +17,9 @@ Future<bool> engineInit({required String dataDir}) =>
 
 Future<int> indexMessages({required List<SearchDoc> docs}) =>
     RustLib.instance.api.crateApiEngineIndexMessages(docs: docs);
+
+Future<int> appendMessages({required List<SearchDoc> docs}) =>
+    RustLib.instance.api.crateApiEngineAppendMessages(docs: docs);
 
 Future<List<SearchHit>> searchMessages({
   required String query,

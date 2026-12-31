@@ -21,6 +21,7 @@ class IncomingSmsDeliveryTest {
         val steps = mutableListOf<String>()
         val provider = mutableMapOf<List<Any>, SavedIncomingSms>()
         val completed = mutableSetOf<String>()
+        var lastAlert: SmsAlert? = null
         var alerts = 0
         var notificationErrors = 0
 
@@ -33,16 +34,20 @@ class IncomingSmsDeliveryTest {
             return provider.getOrPut(listOf(message.address, message.body, message.receivedAt,
                 message.sentAt, message.subscriptionId)) { SavedIncomingSms(73, alreadyRead) }
         }
-        override fun complete(key: String) {
+        override fun complete(key: String, alert: SmsAlert) {
             steps += "complete"
             if (crashBeforeCompletion) throw IllegalStateException("interrupted journal update")
             completed += key
+            lastAlert = alert
         }
-        override fun notify(message: IncomingSms, saved: SavedIncomingSms) {
+        override fun notify(message: IncomingSms, saved: SavedIncomingSms): SmsAlert {
             steps += "notify"
             assertEquals(73L, saved.threadId)
             if (notificationFailure) throw SecurityException("notifications denied")
-            if (notificationsEnabled && !blocked) alerts++
+            if (!notificationsEnabled) return SmsAlert.DISABLED
+            if (blocked) return SmsAlert.FILTERED
+            alerts++
+            return SmsAlert.POSTED
         }
         override fun notificationFailed(error: Exception) { notificationErrors++ }
     }
@@ -54,6 +59,7 @@ class IncomingSmsDeliveryTest {
         assertEquals(listOf("persist", "notify", "complete"), target.steps)
         assertEquals(setOf(sms.key), target.completed)
         assertEquals(1, target.alerts)
+        assertEquals(SmsAlert.POSTED, target.lastAlert)
     }
 
     @Test fun disabledNotificationsAndBlockedSendersStillPersist() {
@@ -66,6 +72,7 @@ class IncomingSmsDeliveryTest {
             assertEquals(1, target.provider.size)
             assertEquals(1, target.completed.size)
             assertEquals(0, target.alerts)
+            assertEquals(if (blocked) SmsAlert.FILTERED else SmsAlert.DISABLED, target.lastAlert)
         }
     }
 
@@ -75,6 +82,7 @@ class IncomingSmsDeliveryTest {
         assertEquals(1, target.provider.size)
         assertEquals(1, target.completed.size)
         assertEquals(1, target.notificationErrors)
+        assertEquals(SmsAlert.FAILED, target.lastAlert)
     }
 
     @Test fun nullInsertLeavesJournalPendingWithoutAlert() {
@@ -148,6 +156,7 @@ class IncomingSmsDeliveryTest {
         assertTrue(IncomingSmsDelivery(target).deliver(message()))
         assertEquals(1, target.completed.size)
         assertEquals(0, target.alerts)
+        assertEquals(SmsAlert.READ, target.lastAlert)
     }
 
     @Test fun unknownSubscriptionsOnDifferentSlotsDoNotCollapseIdenticalPdus() {

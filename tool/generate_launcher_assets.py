@@ -1,4 +1,4 @@
-"""Build adaptive, monochrome and raster assets from the shared 108 dp geometry."""
+"""Build the launcher assets and export Android's notification mask as SVG and PNG."""
 import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -24,10 +24,28 @@ def vector(paths):
     return ET.tostring(root, encoding='utf-8', xml_declaration=True) + b'\n'
 
 
-def render(svg, size):
+def render(svg, size, *, alpha=False):
     with pymupdf.open(stream=svg.encode(), filetype='svg') as document:
         with pymupdf.open('pdf', document.convert_to_pdf()) as pdf:
-            return pdf[0].get_pixmap(matrix=pymupdf.Matrix(size / 108, size / 108), alpha=False).tobytes('png')
+            page = pdf[0]
+            scale = size / page.rect.width
+            return page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=alpha).tobytes('png')
+
+
+def export_notification():
+    icon = ET.parse(RES / 'drawable/ic_stat_message.xml').getroot()
+    mask, = icon.findall('path')
+    if mask.get(attr('fillType')) != 'evenOdd':
+        raise ValueError('The bird mask needs even-odd cutouts for the eye and wing')
+    width, height = (icon.attrib[attr('viewport' + side)] for side in ('Width', 'Height'))
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="24" height="24">\n'
+           '  <title>青鸟 · Qingniao</title>\n'
+           f'  <path fill="currentColor" fill-rule="evenodd" d="{mask.attrib[attr("pathData")]}"/>\n'
+           '</svg>\n')
+    (SOURCE / 'qingniao_notification.svg').write_bytes(svg.encode('utf-8'))
+    # The SVG inherits its host's tint. Export a solid white mask for Android.
+    png = render(svg.replace('currentColor', '#FFFFFF'), 512, alpha=True)
+    (SOURCE / 'qingniao_notification_512.png').write_bytes(png)
 
 
 def main():
@@ -57,7 +75,8 @@ def main():
     tree = ET.parse(colors)
     tree.find("color[@name='launcher_background']").text = geometry['background']
     tree.write(colors, encoding='utf-8', xml_declaration=True)
-    print('Generated three adaptive icons, monochrome layers and five raster densities.')
+    export_notification()
+    print('Generated three adaptive icons, monochrome layers, five raster densities and the notification mask.')
 
 
 if __name__ == '__main__':

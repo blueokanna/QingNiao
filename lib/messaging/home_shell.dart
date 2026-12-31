@@ -88,8 +88,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   @override
+  void didHaveMemoryPressure() => widget.hub.releaseSearchIndex();
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     widget.hub.setForeground(state == AppLifecycleState.resumed);
+    if (state == AppLifecycleState.paused) widget.hub.releaseSearchIndex();
     if (state == AppLifecycleState.resumed) {
       _sync.invalidateState();
       _startForegroundSync();
@@ -143,9 +147,32 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       animation: widget.hub,
       builder: (context, _) {
         final hub = widget.hub;
+        final wide = MediaQuery.sizeOf(context).width >= 840;
+        final destinations = [
+          AuroraNavDestination(
+            icon: Icons.forum_outlined,
+            selectedIcon: Icons.forum_rounded,
+            label: tr('Messages'),
+            badge: hub.unread,
+            onLongPress: () => _markRead(false),
+          ),
+          AuroraNavDestination(
+            icon: Icons.shield_outlined,
+            selectedIcon: Icons.shield_rounded,
+            label: tr('Verification codes'),
+            badge: hub.otpUnread,
+            onLongPress: () => _markRead(true),
+          ),
+          AuroraNavDestination(
+            icon: Icons.tune_rounded,
+            selectedIcon: Icons.tune_rounded,
+            label: tr('Settings'),
+          ),
+        ];
         return AuroraScaffold(
+          extendBody: !wide,
           resizeToAvoidBottomInset: false,
-          floatingActionButton: _index == 0
+          floatingActionButton: _index == 0 && hub.access.ready
               ? Padding(
                   padding: const EdgeInsetsDirectional.only(bottom: 4),
                   child: AuroraFab(
@@ -157,41 +184,60 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 )
               : null,
           floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-          bottomNavigationBar: SafeArea(
-            top: false,
-            minimum: const EdgeInsets.only(bottom: 2),
-            child: AuroraNavBar(
-              index: _index,
-              onSelected: _select,
-              destinations: [
-                AuroraNavDestination(
-                  icon: Icons.forum_outlined,
-                  selectedIcon: Icons.forum_rounded,
-                  label: tr("Messages"),
-                  badge: hub.unread,
-                  onLongPress: () => _markRead(false),
+          bottomNavigationBar: wide
+              ? null
+              : SafeArea(
+                  top: false,
+                  minimum: const EdgeInsets.only(bottom: 2),
+                  child: AuroraNavBar(
+                    index: _index,
+                    onSelected: _select,
+                    destinations: destinations,
+                  ),
                 ),
-                AuroraNavDestination(
-                  icon: Icons.shield_outlined,
-                  selectedIcon: Icons.shield_rounded,
-                  label: tr("Verification codes"),
-                  badge: hub.otpUnread,
-                  onLongPress: () => _markRead(true),
-                ),
-                AuroraNavDestination(
-                  icon: Icons.tune_rounded,
-                  selectedIcon: Icons.tune_rounded,
-                  label: tr("Settings"),
-                ),
-              ],
-            ),
-          ),
-          body: AuroraTabTransition(
-            index: _index,
+          body: Row(
             children: [
-              InboxScreen(repository: widget.repository, hub: hub),
-              OtpScreen(repository: widget.repository, hub: hub),
-              SettingsScreen(repository: widget.repository, hub: hub),
+              if (wide)
+                SafeArea(
+                  right: false,
+                  child: NavigationRail(
+                    selectedIndex: _index,
+                    onDestinationSelected: _select,
+                    extended: true,
+                    scrollable: true,
+                    minExtendedWidth: 224,
+                    destinations: [
+                      for (final destination in destinations)
+                        NavigationRailDestination(
+                          icon: destination.railIcon(false),
+                          selectedIcon: destination.railIcon(true),
+                          label: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 162),
+                            child: GestureDetector(
+                              onLongPress: destination.onLongPress,
+                              child: Text(destination.label),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 820),
+                    child: AuroraTabTransition(
+                      index: _index,
+                      children: [
+                        InboxScreen(repository: widget.repository, hub: hub),
+                        OtpScreen(repository: widget.repository, hub: hub),
+                        SettingsScreen(repository: widget.repository, hub: hub),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ],
           ),
         );

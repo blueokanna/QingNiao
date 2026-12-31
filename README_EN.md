@@ -14,7 +14,7 @@ Qingniao combines a Flutter Material 3 Expressive interface, Kotlin integration 
 | --- | --- |
 | Supported platform | Android 12 and later (API 31+) |
 | Application ID | `com.blue.qingniao` |
-| Source version | **0.1.2** · Android versionCode **4009** |
+| Source version | **0.1.4** · default versionCode **2** in `pubspec.yaml` |
 | Stack | Flutter / Dart · Kotlin · Rust |
 | Design | Material 3 components, Expressive shapes and Aurora motion |
 | License | [PolyForm Small Business License 1.0.0](LICENSE) |
@@ -28,16 +28,16 @@ Qingniao combines a Flutter Material 3 Expressive interface, Kotlin integration 
 </p>
 
 <p align="center">
-  <img src="docs/images/preview-dark.png" alt="Qingniao 0.1.2 dark theme: inbox, conversation and settings">
+  <img src="docs/images/preview-dark.png" alt="Qingniao inbox, conversation and settings in dark mode">
 </p>
 
 <p align="center">
-  <img src="docs/images/preview-navigation.png" alt="Qingniao 0.1.2 navigation appearance: white edge-highlight switch, blur strength and surface opacity">
+  <img src="docs/images/preview-navigation.png" alt="Qingniao navigation controls for edge highlights, blur and opacity">
 </p>
 
-<p align="center"><sub>Version 0.1.2 screens rendered from the real widget tree by <code>test/preview_screens_test.dart</code> and arranged by <code>tool/compose_previews.py</code>. Messages and SIM details are test fixtures, not device data.</sub></p>
+<p align="center"><sub><code>test/preview_screens_test.dart</code> renders the actual widgets with synthetic messages and SIM details. <code>tool/compose_previews.py</code> arranges the captures.</sub></p>
 
-Version 0.1.2 adds persistent incoming-message recovery and a GitHub Release update flow, fixes sending to typed numbers and prefilling external SMS links, and refines per-message SIM/eSIM labels, rounded swipe actions, the labeled compose button and optional navigation highlights. See [reliability and performance notes](docs/reliability-and-performance.md) for implementation and validation scope. Check [GitHub Releases](https://github.com/blueokanna/qingniao/releases) for published APKs.
+Android 12 and later display a light or dark launch animation. The [launcher icon](assets/branding/qingniao_bird.svg) has a teal background. Android tints the bird silhouette in the status bar. Some versions show the full-color launcher icon in expanded SMS notifications. The silhouette is available as an [SVG](assets/branding/qingniao_notification.svg) and a [transparent PNG](assets/branding/qingniao_notification_512.png). See [reliability and performance notes](docs/reliability-and-performance.md) for SMS delivery, role selection and memory measurements. Published APKs are on [GitHub Releases](https://github.com/blueokanna/qingniao/releases).
 
 <details>
 <summary>Regenerate the previews in PowerShell</summary>
@@ -74,7 +74,7 @@ Verification codes stay in the conversation by default. If you enable recycling,
 
 ### Material 3 Expressive
 
-The interface uses Material 3 components, tonal surfaces and Expressive shapes, with slow avatar morphs. Dynamic colors read Android system tones and reduce chroma to 80% in HCT color space while aiming to retain hue and tone; the final output remains subject to gamut constraints. Manual reference palettes are independent of this adjustment.
+The inbox, conversations, codes and settings share a Material 3 theme and Expressive shapes. Avatars animate when the read state changes and remain still between transitions. At 840 dp of window width, the bottom navigation becomes a side rail. Dynamic colors use Android system tones with chroma reduced to 80% in HCT color space while preserving hue and tone where possible. Manual palettes retain their reference colors.
 
 The bottom capsule uses clipped, live Gaussian backdrop blur, compositing the current scene rather than a background screenshot. Appearance → Navigation appearance provides a **0–32** blur range and **55%–95%** surface opacity. Changes preview while dragging and persist on release; zero disables blur. The edge-highlight switch controls a fine white rim, enabled by default and adjusted for light and dark themes; disabling it retains the base outline. High-contrast mode increases the surface overlay opacity.
 
@@ -84,19 +84,21 @@ Rust generates a **32 × 32 RGBA parameter atlas**, containing **4 KiB** of raw 
 
 Flutter `FragmentProgram` composites the background and stars on the GPU. Brightness evolves on a 64–160 second base timescale and drift on a 240–600 second base timescale, with displacement limited to 1.2 logical pixels per axis. Independent, continuous variation produces a subtle and slowly changing sky. Android enables Impeller, with the engine selecting an available GPU backend; a static Canvas fallback remains available if resources fail to load.
 
-Aurora caps ambient star and avatar updates at 30 per second while interaction springs follow display VSync. Power saving and reduced motion freeze the current sky. AMOLED retains faint stars on pure black. Inactive tabs are released after their transition, shape caching is bounded, and memory pressure clears releasable caches.
+The starfield updates at most 30 times per second while interaction springs follow display VSync. Power saving and reduced motion freeze the current sky. AMOLED retains faint stars on pure black. The app releases its search index, shape cache and unused images when paused or under memory pressure. Search reads SMS bodies and MMS subjects in batches and drops the index when the query is cleared.
 
 These are implementation details, not measured power or frame-rate claims. Evaluate performance with profile builds on the target devices.
 
 ## Getting started
 
 1. Install an APK matching the device architecture. Updating an existing installation requires the same signing certificate and a higher version code.
-2. Open Qingniao and use its in-app flow to request the system default SMS role. Grant messaging, contacts and notification permissions as needed.
+2. Tap **Set as default SMS app**, select Qingniao and confirm. If the system prompt is unavailable, use **Open system default apps → SMS app** and select Qingniao. Grant messaging, contacts and notification permissions as needed.
 3. Choose SIM, notification and appearance preferences in settings. Configure networking only if cross-device synchronization is needed.
 
 Once Qingniao holds the default SMS role, Android can start its native receiver while the interface is closed or after the system reclaims the process. The receiver saves messages to the system inbox before posting alerts subject to Android notification permissions, channels and app preferences. With the default role held, `SMS_RECEIVED` also uses the same persistence and deduplication path. Reopen Qingniao after a force stop from system settings to resume receiving messages. After a reboot, regular SMS delivery depends on the device completing its first unlock. [SMS delivery and verification](docs/reliability-and-performance.md)
 
-On OnePlus devices running ColorOS or OxygenOS, Settings → Device diagnostics can request the default SMS role and shows which app Android currently uses. It also links to app notification permissions, individual SIM channels and background settings. If multiple SMS notification channels exist, you can choose which one to test.
+Settings → Device diagnostics shows Android's current default SMS app, registered messaging components and window hardware acceleration. Receiving messages in the background shows the last journal entry, the last completed inbox write and its notification result. With the SMS role and permissions restored, use Retry for pending entries. Testing an individual SIM notification channel checks alerts only. It cannot verify carrier delivery.
+
+On OnePlus, OPPO and realme devices, check auto-start, background activity and notifications in system settings if messages stop arriving after clearing recent tasks. Menu names vary by release. Qingniao opens App info when the vendor restricts its startup screen. Reopen Qingniao once if Android has marked it stopped. Recovery can only replay messages already received and journaled.
 
 Qingniao uses the Android SMS role and app sandbox on rooted devices as well. Android can start the native receiver after Qingniao is swiped from Recents. On devices that treat the swipe as a force stop, reopen Qingniao to resume delivery.
 

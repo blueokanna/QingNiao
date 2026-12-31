@@ -102,49 +102,46 @@ class AuroraAvatar extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final aurora = Theme.of(context).extension<AuroraColors>() ?? _fallback;
     final base = AuroraShapes.forKey(seed);
-    final active =
-        AuroraShapes.avatars[(AuroraShapes.avatars.indexOf(base) + 1) %
-            AuroraShapes.avatars.length];
+    final active = MaterialShapes.circle;
     final animate =
         !AuroraMotion.isReduced(context) &&
         TickerMode.valuesOf(context).enabled &&
         (AppScope.maybeOf(context)?.morphShapes ?? true);
     final initials = _initials(label, seed);
-    final bright = Theme.of(context).brightness == Brightness.dark;
+    final (fill, foreground) = switch (AuroraShapes.avatars.indexOf(base) % 3) {
+      0 => (colors.primaryFixed, colors.onPrimaryFixedVariant),
+      1 => (colors.secondaryContainer, colors.onSecondaryContainer),
+      _ => (colors.tertiaryContainer, colors.onTertiaryContainer),
+    };
 
-    Widget avatar = CustomPaint(
-      painter: _ShapeAvatarPainter(
-        start: base,
-        end: active,
-        progress: 0,
-        clock: animate ? AuroraEngine.instance.clock : null,
-        phase: AuroraShapes.avatars.indexOf(base) * .61,
-        colors: [
-          Color.alphaBlend(
-            colors.primary.withValues(alpha: bright ? .34 : .16),
-            colors.surface,
-          ),
-          Color.alphaBlend(
-            colors.tertiary.withValues(alpha: bright ? .24 : .12),
-            colors.surfaceContainerHigh,
-          ),
-        ],
-        ring: aurora.hairline,
-        glow: glow ? aurora.glow : null,
+    // Morph on a read-state change. Stationary rows need no frame listener.
+    Widget avatar = TweenAnimationBuilder<double>(
+      tween: Tween(end: unread || !animate ? 0 : 1),
+      duration: animate ? AuroraMotion.morph : Duration.zero,
+      curve: AuroraMotion.emphasized,
+      builder: (context, progress, child) => CustomPaint(
+        painter: _ShapeAvatarPainter(
+          start: base,
+          end: active,
+          progress: progress,
+          fill: fill,
+          glow: glow ? aurora.glow : null,
+        ),
+        child: child,
       ),
       child: SizedBox(
         width: size,
         height: size,
         child: Center(
           child: icon != null
-              ? Icon(icon, size: size * .4, color: colors.onSurfaceVariant)
+              ? Icon(icon, size: size * .43, color: foreground)
               : Text(
                   initials,
                   style: TextStyle(
                     fontSize: size * .3,
                     fontWeight: FontWeight.w700,
                     letterSpacing: -.4,
-                    color: colors.onSurfaceVariant,
+                    color: foreground,
                   ),
                 ),
         ),
@@ -171,7 +168,7 @@ class AuroraAvatar extends StatelessWidget {
         child: avatar,
       );
     }
-    return RepaintBoundary(child: avatar);
+    return avatar;
   }
 }
 
@@ -184,7 +181,7 @@ String _initials(String? label, String seed) {
   if (numeric && digits.isNotEmpty) {
     return digits.length >= 2 ? digits.substring(digits.length - 2) : digits;
   }
-  return String.fromCharCode(source.runes.first).toUpperCase();
+  return source.characters.first.toUpperCase();
 }
 
 class _ShapeAvatarPainter extends CustomPainter {
@@ -192,46 +189,23 @@ class _ShapeAvatarPainter extends CustomPainter {
     required this.start,
     required this.end,
     required this.progress,
-    required this.colors,
-    required this.ring,
+    required this.fill,
     this.glow,
-    this.clock,
-    this.phase = 0,
-  }) : super(repaint: clock);
+  });
 
-  final ValueListenable<double>? clock;
-  final double phase;
   final RoundedPolygon start;
   final RoundedPolygon end;
   final double progress;
-  final List<Color> colors;
-  final Color ring;
+  final Color fill;
   final Color? glow;
-
-  late final _fill = Paint();
-  late final _outline = Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = 1.1
-    ..color = ring;
-  Size? _shaderSize;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (_shaderSize != size) {
-      _shaderSize = size;
-      _fill.shader = LinearGradient(
-        colors: colors,
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-      ).createShader(Offset.zero & size);
-    }
-    final path = clock == null && progress == 0
-        ? AuroraShapes.path(start, size)
+    final path = progress == 0 || progress == 1 || start == end
+        ? AuroraShapes.path(progress == 1 ? end : start, size)
         : AuroraShapes.morph(start, end)
               .toPath(
-                progress: clock == null
-                    ? progress
-                    : (1 - math.cos(clock!.value * math.pi / 7 + phase)) / 2,
+                progress: progress,
                 rotationPivotX: .5,
                 rotationPivotY: .5,
               )
@@ -246,8 +220,7 @@ class _ShapeAvatarPainter extends CustomPainter {
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12),
       );
     }
-    canvas.drawPath(path, _fill);
-    canvas.drawPath(path, _outline);
+    canvas.drawPath(path, Paint()..color = fill);
   }
 
   @override
@@ -255,10 +228,7 @@ class _ShapeAvatarPainter extends CustomPainter {
       old.start != start ||
       old.end != end ||
       old.progress != progress ||
-      old.clock != clock ||
-      old.phase != phase ||
-      !listEquals(old.colors, colors) ||
-      old.ring != ring ||
+      old.fill != fill ||
       old.glow != glow;
 }
 
@@ -496,8 +466,7 @@ final AuroraColors _fallback = AuroraColors(
   glassStrong: const Color(0x24FFFFFF),
   incomingBubble: const Color(0xFF1C1C1E),
   incomingText: Colors.white,
-  outgoingA: const Color(0xFF2A5A4E),
-  outgoingB: const Color(0xFF33497A),
+  outgoingBubble: const Color(0xFF2A5A4E),
   outgoingText: Colors.white,
   navSurface: const Color(0xFF141416),
   star: Colors.white,

@@ -139,6 +139,12 @@ void main() {
   test('SMS estimates preserve accented GSM text and segment boundaries', () {
     expect(MessageFormat.segment('é' * 160).segments, 1);
     expect(MessageFormat.segment('€' * 80).remaining, 0);
+    expect(MessageFormat.segment('€' * 153).segments, 3);
+    expect(MessageFormat.segment('€' * 153).remaining, 151);
+    expect(MessageFormat.segment('😀' * 35).segments, 1);
+    expect(MessageFormat.segment('😀' * 67).segments, 3);
+    expect(MessageFormat.segment('😀' * 67).remaining, 65);
+    expect(MessageFormat.segment('青' * 134).remaining, 0);
     expect(MessageFormat.segment('a' * 306).remaining, 0);
     expect(MessageFormat.segment('`').encoding, 'UCS-2');
     expect(MessageFormat.segment('').segments, 0);

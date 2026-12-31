@@ -11,6 +11,13 @@ import 'package:qingniao/messaging/compose_screen.dart';
 import 'support/fixture_message_repository.dart';
 
 class _PermissionFixture extends FixtureMessageRepository {
+  int settingsVisits = 0;
+
+  @override
+  Future<void> openDefaultAppsSettings() async {
+    settingsVisits++;
+  }
+
   @override
   Future<AccessState> access() async => const AccessState();
 }
@@ -18,18 +25,30 @@ class _PermissionFixture extends FixtureMessageRepository {
 void main() {
   setUpAll(AppStrings.initialize);
   testWidgets(
-    'First launch opens the inbox with only the required access action',
+    'First launch shows the bird, SMS role request and system settings fallback',
     (tester) async {
       final settings = AppSettings()
         ..localeCode = 'en'
         ..motionLevel = AuroraMotionLevel.reduced;
+      final repository = _PermissionFixture();
       await tester.pumpWidget(
-        QingniaoApp(repository: _PermissionFixture(), settings: settings),
+        QingniaoApp(repository: repository, settings: settings),
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.byType(NavigationBar), findsOneWidget);
       expect(find.text('Set as default SMS app'), findsOneWidget);
+      expect(
+        find.image(
+          const AssetImage(
+            'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png',
+          ),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Open system default apps'));
+      await tester.pumpAndSettle();
+      expect(repository.settingsVisits, 1);
       expect(find.text('Material 3 Expressive'), findsNothing);
       expect(find.text('Make room for\nwhat matters.'), findsNothing);
       expect(tester.takeException(), isNull);

@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /** Private, backup-excluded journal. Pending message bodies are never evicted on retry failure. */
-internal class IncomingSmsStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, 2) {
+internal class IncomingSmsStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, 3) {
     companion object { const val DATABASE_NAME = "incoming_sms.db" }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -19,7 +19,7 @@ internal class IncomingSmsStore(context: Context) : SQLiteOpenHelper(context, DA
                 sub_id INTEGER NOT NULL, service_center TEXT,
                 protocol INTEGER NOT NULL, reply_path INTEGER NOT NULL,
                 attempted_at INTEGER NOT NULL DEFAULT 0,
-                completed_at INTEGER
+                completed_at INTEGER, alert TEXT
             )
         """.trimIndent())
         createPendingIndex(db)
@@ -27,6 +27,7 @@ internal class IncomingSmsStore(context: Context) : SQLiteOpenHelper(context, DA
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createPendingIndex(db)
+        if (oldVersion < 3) db.execSQL("ALTER TABLE incoming_sms ADD COLUMN alert TEXT")
     }
 
     private fun createPendingIndex(db: SQLiteDatabase) {
@@ -87,13 +88,30 @@ internal class IncomingSmsStore(context: Context) : SQLiteOpenHelper(context, DA
         }, "receipt_key=?", arrayOf(key))
     }
 
-    fun complete(key: String) {
+    fun complete(key: String, alert: SmsAlert) {
         writableDatabase.update("incoming_sms", ContentValues().apply {
             putNull("address")
             putNull("body")
             putNull("service_center")
+            put("alert", alert.name)
             put("completed_at", System.currentTimeMillis())
         }, "receipt_key=?", arrayOf(key))
+    }
+
+    // One snapshot. Never expose receipt keys, sender, SIM or message text over the bridge.
+    fun status(): Map<String, Any?> = readableDatabase.rawQuery("""
+        SELECT COUNT(*) - COUNT(completed_at), MAX(received_at), MAX(completed_at),
+            (SELECT alert FROM incoming_sms WHERE completed_at IS NOT NULL
+             ORDER BY completed_at DESC, rowid DESC LIMIT 1)
+        FROM incoming_sms
+    """.trimIndent(), null).use { cursor ->
+        check(cursor.moveToFirst())
+        mapOf(
+            "pending" to cursor.getInt(0),
+            "receivedAt" to if (cursor.isNull(1)) null else cursor.getLong(1),
+            "completedAt" to if (cursor.isNull(2)) null else cursor.getLong(2),
+            "alert" to cursor.getString(3),
+        )
     }
 
     fun pruneReceipts() {

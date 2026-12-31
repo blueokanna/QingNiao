@@ -5,7 +5,6 @@ import android.app.Activity
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.ContentUris
@@ -35,7 +34,8 @@ class AuroraBridge(private val activity: Activity) {
     private val handler = Handler(Looper.getMainLooper())
     private val prefs by lazy { context.getSharedPreferences("appearance", Context.MODE_PRIVATE) }
     private val syncPrefs by lazy { context.getSharedPreferences("aurora_sync", Context.MODE_PRIVATE) }
-    @Volatile private var contactsCache: Pair<Long, Map<String, String>>? = null
+    private var contactsCache: Pair<Long, Map<String, String>>? = null
+    private var contactsGeneration = 0L
     private var pendingImport: MethodChannel.Result? = null
 
     companion object {
@@ -157,6 +157,11 @@ class AuroraBridge(private val activity: Activity) {
         pendingImport = null
     }
 
+    @Synchronized fun clearContacts() {
+        contactsGeneration++
+        contactsCache = null
+    }
+
     private fun work(call: MethodCall): Any? {
         requireAccess()
         return AuroraStore(context).use { store ->
@@ -175,7 +180,14 @@ class AuroraBridge(private val activity: Activity) {
                     call.argument<Number>("beforeDate")?.toLong() ?: Long.MAX_VALUE,
                     (call.argument<Number>("limit")?.toInt() ?: 80).coerceIn(1, 300),
                 )
-                "searchCorpus" -> searchCorpus(store)
+                "matchingThreadIds" -> SearchCorpus.matchingThreads(
+                    context.contentResolver, store.hiddenIds(), requireNotNull(call.argument<String>("query")),
+                ).toLongArray()
+                "searchCorpus" -> SearchCorpus.page(
+                    context.contentResolver, store.hiddenIds(), call.argument<Boolean>("mms") == true,
+                    call.argument<Number>("beforeDate")?.toLong(), call.argument<Number>("beforeId")?.toLong(),
+                    requireNotNull(call.argument<Number>("limit")).toInt(),
+                )
                 "markAllRead" -> ConversationOperations(context).markRead(null)
                 "markThreadsRead" -> ConversationOperations(context).markRead(ConversationOperations.threadIds(call.argument("threadIds")))
                 "trashThreads" -> ConversationOperations(context).moveToTrash(store, ConversationOperations.threadIds(call.argument("threadIds")))
@@ -295,7 +307,7 @@ class AuroraBridge(private val activity: Activity) {
     private val methods = setOf(
         "markAllRead", "markThreadsRead", "trashThreads", "copyThreads", "hideMessages",
         "conversations", "messages", "markRead", "hide", "restore", "delete",
-        "searchCorpus", "trash", "trashRetention", "purgeTrash", "subscriptions", "draft", "saveDraft",
+        "searchCorpus", "matchingThreadIds", "trash", "trashRetention", "purgeTrash", "subscriptions", "draft", "saveDraft",
         "pin", "archive", "block", "unblock", "blocked", "attachmentData",
         "schedule", "scheduled", "cancelScheduled", "dataDir", "openUrl",
         "stats", "exportBackup", "importBackup", "syncStatus", "syncConfigure",
@@ -306,21 +318,11 @@ class AuroraBridge(private val activity: Activity) {
     )
 
     private fun requireAccess() {
-        val state = access()
-        check(listOf("defaultApp", "readSms", "sendSms", "receiveSms").all { state[it] == true }) {
+        check(SmsAccess.isDefaultSmsApp(context) && granted(Manifest.permission.READ_SMS) &&
+            granted(Manifest.permission.SEND_SMS) && granted(Manifest.permission.RECEIVE_SMS)) {
             "Set the default SMS role and grant SMS permissions"
         }
     }
-
-    private fun access(): Map<String, Boolean> = mapOf(
-        "defaultApp" to SmsAccess.isDefaultSmsApp(context),
-        "readSms" to SmsAccess.granted(context, Manifest.permission.READ_SMS),
-        "sendSms" to SmsAccess.granted(context, Manifest.permission.SEND_SMS),
-        "receiveSms" to SmsAccess.granted(context, Manifest.permission.RECEIVE_SMS),
-        "readContacts" to SmsAccess.granted(context, Manifest.permission.READ_CONTACTS),
-        "notifications" to context.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
-        "roleAvailable" to SmsAccess.roleAvailable(context),
-    )
 
     private fun granted(permission: String) = SmsAccess.granted(context, permission)
 
@@ -329,7 +331,6 @@ class AuroraBridge(private val activity: Activity) {
         val hidden = store.hiddenIds()
         val states = store.states()
         val blocked = store.blocked().map { normalize(it.address) }.toSet()
-        val contacts = contacts()
         val threads = linkedMapOf<Long, Conversation>()
 
         checkNotNull(context.contentResolver.query(
@@ -343,16 +344,16 @@ class AuroraBridge(private val activity: Activity) {
                 val id = cursor.getLong(0)
                 if (id in hidden) continue
                 val threadId = cursor.getLong(1)
-                val address = cursor.getString(2) ?: "Unknown number"
-                val date = cursor.getLong(4)
                 val type = cursor.getInt(5)
                 val read = cursor.getInt(6) != 0
-                val subId = (if (cursor.isNull(7)) -1 else cursor.getInt(7))
-                val key = normalize(address)
-                if (key in blocked) continue
-                val conversation = threads.getOrPut(threadId) {
-                    Conversation(threadId, address, subId, date, cursor.getString(3).orEmpty(), type)
-                }
+                val known = threads[threadId]
+                // Older rows only supply counters unless a per-sender block must be checked.
+                val address = if (known == null || blocked.isNotEmpty()) cursor.getString(2) ?: "Unknown number" else known.address
+                if (blocked.isNotEmpty() && normalize(address) in blocked) continue
+                val conversation = known ?: Conversation(
+                    threadId, address, if (cursor.isNull(7)) -1 else cursor.getInt(7),
+                    cursor.getLong(4), cursor.getString(3).orEmpty(), type,
+                ).also { threads[threadId] = it }
                 conversation.count += 1
                 if (!read && type == 1) conversation.unread += 1
             }
@@ -363,7 +364,7 @@ class AuroraBridge(private val activity: Activity) {
             arrayOf("_id", "thread_id", "date", "msg_box", "sub_id", "sub", "read"),
             null,
             null,
-            "date DESC",
+            "date DESC, _id DESC",
         )) { "MMS inbox unavailable" }.use { cursor ->
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(0)
@@ -371,44 +372,36 @@ class AuroraBridge(private val activity: Activity) {
                 val threadId = cursor.getLong(1)
                 val date = cursor.getLong(2) * 1000
                 val box = cursor.getInt(3)
-                val subId = if (cursor.isNull(4)) -1 else cursor.getInt(4)
-                val subject = cursor.getString(5) ?: ""
                 val read = cursor.getInt(6) != 0
-                val address = mmsAddress(id) ?: "Unknown number"
-                if (normalize(address) in blocked) continue
-                val conversation = threads.getOrPut(threadId) {
-                    Conversation(threadId, address, subId, date, subject, typeForBox(box), true)
-                }
+                val known = threads[threadId]
+                val destinations = if (known == null || blocked.isNotEmpty() || date > known.date)
+                    MmsAddresses.read(context.contentResolver, id).destinations(box) else emptyList()
+                val address = destinations.firstOrNull() ?: known?.address ?: "Unknown number"
+                if (blocked.isNotEmpty() && normalize(address) in blocked) continue
+                val conversation = known ?: Conversation(
+                    threadId, address, if (cursor.isNull(4)) -1 else cursor.getInt(4),
+                    date, cursor.getString(5).orEmpty(), typeForBox(box), true, recipients = destinations,
+                ).also { threads[threadId] = it }
                 conversation.count += 1
                 conversation.hasMms = true
                 if (!read && box == 1) conversation.unread += 1
                 if (date > conversation.date) {
+                    if (destinations.isNotEmpty()) {
+                        conversation.address = address
+                        conversation.recipients = destinations
+                    }
                     conversation.date = date
-                    conversation.subId = subId
-                    conversation.preview = subject
+                    conversation.subId = if (cursor.isNull(4)) -1 else cursor.getInt(4)
+                    conversation.preview = cursor.getString(5).orEmpty()
                     conversation.type = typeForBox(box)
                 }
             }
         }
 
         val lowered = query.trim().lowercase()
-        val matches = mutableSetOf<Long>()
-        if (lowered.isNotEmpty()) {
-            checkNotNull(context.contentResolver.query(
-                Telephony.Sms.CONTENT_URI,
-                arrayOf("thread_id"),
-                "address LIKE ? OR body LIKE ?",
-                arrayOf("%$query%", "%$query%"),
-                null,
-            )) { "SMS inbox unavailable" }.use { cursor -> while (cursor.moveToNext()) matches.add(cursor.getLong(0)) }
-            checkNotNull(context.contentResolver.query(
-                Telephony.Mms.CONTENT_URI,
-                arrayOf("thread_id"),
-                "subj LIKE ?",
-                arrayOf("%$query%"),
-                null,
-            )) { "MMS inbox unavailable" }.use { cursor -> while (cursor.moveToNext()) matches.add(cursor.getLong(0)) }
-        }
+        val matches = if (lowered.isEmpty()) emptySet()
+            else SearchCorpus.matchingThreads(context.contentResolver, hidden, query)
+        val contacts = contacts(threads.values)
         return threads.values
             .asSequence()
             .filter { item ->
@@ -423,11 +416,13 @@ class AuroraBridge(private val activity: Activity) {
                 }
             }
             .filter { item ->
-                lowered.isEmpty() || item.threadId in matches
+                lowered.isEmpty() || item.threadId in matches ||
+                    contacts[normalize(item.address)]?.contains(lowered, ignoreCase = true) == true
             }
             .map { item ->
                 val state = states[item.threadId]
-                val name = contacts[normalize(item.address)] ?: ""
+                val name = if (item.recipients.size > 1) item.recipients.joinToString(", ")
+                    else contacts[normalize(item.address)] ?: ""
                 mapOf(
                     "threadId" to item.threadId,
                     "address" to item.address,
@@ -439,14 +434,9 @@ class AuroraBridge(private val activity: Activity) {
                     "messageType" to item.type,
                     "pinned" to (state?.pinned == true),
                     "archived" to (state?.archived == true),
-                    "blocked" to false,
-                    "category" to "personal",
-                    "otp" to null,
-                    "recipients" to listOf(item.address),
+                    "recipients" to item.recipients.ifEmpty { listOf(item.address) },
                     "count" to item.count,
                     "hasMms" to item.hasMms,
-                    "latestId" to 0,
-                    "latestBody" to item.preview,
                 )
             }
             .sortedWith(compareByDescending<Map<String, Any?>> { it["pinned"] == true }.thenByDescending { it["date"] as Long })
@@ -455,7 +445,7 @@ class AuroraBridge(private val activity: Activity) {
 
     private data class Conversation(
         val threadId: Long,
-        val address: String,
+        var address: String,
         var subId: Int,
         var date: Long,
         var preview: String,
@@ -463,15 +453,26 @@ class AuroraBridge(private val activity: Activity) {
         var hasMms: Boolean = false,
         var unread: Int = 0,
         var count: Int = 0,
+        var recipients: List<String> = emptyList(),
     )
 
     private fun normalize(value: String): String = MessageAddress.normalize(value)
 
-    private fun contacts(): Map<String, String> {
-        val cached = contactsCache
-        if (cached != null && System.currentTimeMillis() - cached.first < 120_000) return cached.second
-        val map = HashMap<String, String>()
-        if (granted(Manifest.permission.READ_CONTACTS)) {
+    private fun contacts(threads: Collection<Conversation>): Map<String, String> {
+        if (threads.isEmpty() || !granted(Manifest.permission.READ_CONTACTS)) {
+            clearContacts()
+            return emptyMap()
+        }
+        val keys = threads.mapTo(HashSet()) { normalize(it.address) }
+        val generation = synchronized(this) {
+            val cached = contactsCache
+            if (cached != null && android.os.SystemClock.elapsedRealtime() - cached.first < 120_000 &&
+                cached.second.keys == keys) return cached.second
+            contactsGeneration
+        }
+        // Cache matches and misses for this inbox only, never the whole address book.
+        val map = keys.associateWithTo(HashMap()) { "" }
+        try {
             context.contentResolver.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                 arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
@@ -480,14 +481,18 @@ class AuroraBridge(private val activity: Activity) {
                 null,
             )?.use { cursor ->
                 while (cursor.moveToNext()) {
-                    val name = cursor.getString(0) ?: continue
                     val number = cursor.getString(1) ?: continue
                     val key = normalize(number)
-                    if (key.isNotEmpty() && key !in map) map[key] = name
+                    if (key.isNotEmpty() && map[key] == "") map[key] = cursor.getString(0) ?: continue
                 }
             }
+        } catch (_: SecurityException) {
+            clearContacts()
+            return emptyMap()
         }
-        contactsCache = System.currentTimeMillis() to map
+        synchronized(this) {
+            if (generation == contactsGeneration) contactsCache = android.os.SystemClock.elapsedRealtime() to map
+        }
         return map
     }
 
@@ -544,11 +549,12 @@ class AuroraBridge(private val activity: Activity) {
                 mmsCount++
                 val box = cursor.getInt(3)
                 val parts = mmsParts(id)
+                val addresses = MmsAddresses.read(context.contentResolver, id)
                 rows.add(
                     mapOf(
                         "id" to MessageIdentity.mms(id),
                         "threadId" to cursor.getLong(1),
-                        "address" to (mmsAddress(id) ?: "Unknown number"),
+                        "address" to (addresses.destinations(box).firstOrNull() ?: "Unknown number"),
                         "body" to parts.text,
                         "date" to date,
                         "type" to typeForBox(box),
@@ -557,7 +563,7 @@ class AuroraBridge(private val activity: Activity) {
                         "status" to -1,
                         "mms" to true,
                         "attachments" to parts.attachments,
-                        "sender" to parts.sender,
+                        "sender" to addresses.sender.orEmpty(),
                         "subject" to (cursor.getString(5) ?: ""),
                         "pending" to (parts.attachments.isEmpty() && parts.text.isEmpty()),
                     ),
@@ -571,14 +577,12 @@ class AuroraBridge(private val activity: Activity) {
 
     private data class MmsParts(
         val text: String,
-        val sender: String,
         val attachments: List<Map<String, Any?>>,
     )
 
     private fun mmsParts(id: Long): MmsParts {
         val text = StringBuilder()
         val attachments = mutableListOf<Map<String, Any?>>()
-        var sender = ""
         context.contentResolver.query(
             Uri.parse("content://mms/part"),
             arrayOf("_id", "ct", "name", "text", "fn", "cl"),
@@ -607,43 +611,7 @@ class AuroraBridge(private val activity: Activity) {
                 }
             }
         }
-        context.contentResolver.query(
-            Uri.parse("content://mms/$id/addr"),
-            arrayOf("address", "type"),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            while (cursor.moveToNext()) {
-                if (cursor.getInt(1) == 137) {
-                    sender = cursor.getString(0) ?: ""
-                    break
-                }
-            }
-        }
-        return MmsParts(text.toString(), sender, attachments)
-    }
-
-    private fun mmsAddress(id: Long): String? {
-        context.contentResolver.query(
-            Uri.parse("content://mms/$id/addr"),
-            arrayOf("address"),
-            "type=137",
-            null,
-            null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) return cursor.getString(0)
-        }
-        context.contentResolver.query(
-            Uri.parse("content://mms/$id/addr"),
-            arrayOf("address"),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) return cursor.getString(0)
-        }
-        return null
+        return MmsParts(text.toString(), attachments)
     }
 
     private fun typeForBox(box: Int): Int = when (box) {
@@ -683,11 +651,12 @@ class AuroraBridge(private val activity: Activity) {
         val id = MessageIdentity.providerId(key)
         val mms = key < 0
         val uri = if (mms) Telephony.Mms.CONTENT_URI else Telephony.Sms.CONTENT_URI
-        val columns = if (mms) arrayOf("_id", "thread_id", "sub", "date")
+        val columns = if (mms) arrayOf("_id", "thread_id", "sub", "date", "msg_box")
             else arrayOf("_id", "thread_id", "address", "body", "date")
         context.contentResolver.query(uri, columns, "_id=?", arrayOf(id.toString()), null)?.use { row ->
             if (row.moveToFirst()) store.hide(AuroraStore.Trash(key, row.getLong(1),
-                if (mms) mmsAddress(id).orEmpty() else row.getString(2).orEmpty(),
+                if (mms) MmsAddresses.read(context.contentResolver, id).destinations(row.getInt(4)).joinToString(", ")
+                else row.getString(2).orEmpty(),
                 row.getString(if (mms) 2 else 3).orEmpty(),
                 row.getLong(if (mms) 3 else 4) * (if (mms) 1000 else 1),
                 System.currentTimeMillis(), if (mms) 1 else 0))
@@ -966,64 +935,6 @@ class AuroraBridge(private val activity: Activity) {
         return true
     }
 
-    
-    private fun searchCorpus(store: AuroraStore): List<Map<String, Any?>> {
-        val hidden = store.hiddenIds()
-        val rows = mutableListOf<Map<String, Any?>>()
-        context.contentResolver.query(
-            Telephony.Sms.CONTENT_URI,
-            arrayOf("_id", "thread_id", "address", "body", "date", "read"),
-            null,
-            null,
-            "date DESC",
-        )?.use { cursor ->
-            while (cursor.moveToNext() && rows.size < 50_000) {
-                val id = cursor.getLong(0)
-                if (id in hidden) continue
-                val body = cursor.getString(3) ?: ""
-                if (body.isEmpty()) continue
-                rows.add(
-                    mapOf(
-                        "id" to id,
-                        "threadId" to cursor.getLong(1),
-                        "address" to (cursor.getString(2) ?: ""),
-                        "body" to body,
-                        "date" to cursor.getLong(4),
-                        "read" to (cursor.getInt(5) != 0),
-                    ),
-                )
-            }
-        }
-        var mms = 0
-        context.contentResolver.query(
-            Telephony.Mms.CONTENT_URI,
-            arrayOf("_id", "thread_id", "date", "sub", "read"),
-            null,
-            null,
-            "date DESC",
-        )?.use { cursor ->
-            while (cursor.moveToNext() && mms < 5_000) {
-                val id = cursor.getLong(0)
-                if (MessageIdentity.mms(id) in hidden) continue
-                val subject = cursor.getString(3) ?: ""
-                if (subject.isEmpty()) continue
-                val address = "MMS"
-                rows.add(
-                    mapOf(
-                        "id" to -id,
-                        "threadId" to cursor.getLong(1),
-                        "address" to address,
-                        "body" to subject,
-                        "date" to cursor.getLong(2) * 1000,
-                        "read" to (cursor.getInt(4) != 0),
-                    ),
-                )
-                mms += 1
-            }
-        }
-        return rows
-    }
-
     private fun remoteMessagesSince(store: AuroraStore, since: Long): List<Map<String, Any?>> {
         val hidden = store.hiddenIds()
         val remote = store.remoteIds()
@@ -1090,19 +1001,19 @@ class AuroraBridge(private val activity: Activity) {
 
     private fun requestBatteryUnrestricted(): Boolean {
         val power = context.getSystemService(PowerManager::class.java)
-        if (power.isIgnoringBatteryOptimizations(context.packageName)) return true
+        if (!power.isIgnoringBatteryOptimizations(context.packageName)) {
+            try {
+                activity.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:${context.packageName}")))
+                return true
+            } catch (_: Exception) {
+                // Some vendor builds only expose the battery optimization list.
+            }
+        }
         return try {
-            activity.startActivity(
-                Intent(
-                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    Uri.parse("package:${context.packageName}"),
-                ),
-            )
+            activity.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             true
         } catch (_: Exception) {
-            try {
-                activity.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            } catch (_: Exception) {}
             false
         }
     }
@@ -1110,6 +1021,7 @@ class AuroraBridge(private val activity: Activity) {
     
     private fun openAutoStartSettings(): Boolean {
         val candidates = listOf(
+            "com.oplus.battery/com.oplus.startupapp.view.StartupAppListActivity",
             "com.coloros.safecenter/com.coloros.safecenter.permission.startup.StartupAppListActivity",
             "com.coloros.safecenter/com.coloros.safecenter.startupapp.StartupAppListActivity",
             "com.oplus.battery/com.oplus.battery.startupapp.StartupAppListActivity",
@@ -1119,6 +1031,10 @@ class AuroraBridge(private val activity: Activity) {
         for (flattened in candidates) {
             val component = ComponentName.unflattenFromString(flattened) ?: continue
             try {
+                // Recent ColorOS releases protect this screen with a vendor-only permission.
+                @Suppress("DEPRECATION")
+                val info = context.packageManager.getActivityInfo(component, 0)
+                if (!info.exported || !info.enabled || info.permission?.let { !granted(it) } == true) continue
                 activity.startActivity(Intent().setComponent(component))
                 return true
             } catch (_: Exception) {

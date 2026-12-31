@@ -6,12 +6,14 @@ internal class IncomingSmsRecoveryRequests {
     private var finishedLocally = false
 
     @Synchronized
-    fun request(hasScheduledJob: () -> Boolean, schedule: () -> Boolean) {
+    fun request(hasScheduledJob: () -> Boolean, schedule: () -> Boolean): Boolean {
         generation++
         // Repeated broadcasts must not reset latency/backoff. A just-finished job may still
         // appear in JobScheduler until its asynchronous completion is processed.
-        if (!finishedLocally && hasScheduledJob()) return
-        if (schedule()) finishedLocally = false
+        if (!finishedLocally && hasScheduledJob()) return true
+        val accepted = schedule()
+        if (accepted) finishedLocally = false
+        return accepted
     }
 
     @Synchronized

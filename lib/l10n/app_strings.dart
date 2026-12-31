@@ -45,29 +45,60 @@ abstract final class AppStrings {
     'ru': 'Русский',
     'ur': 'اردو',
   };
-  static Future<void> initialize() async {
+  static Future<void> initialize({String? initialLanguage}) async {
     await initializeDateFormatting();
+    if (initialLanguage != null) {
+      await select(initialLanguage);
+      return;
+    }
+    // Preview and localization tooling can explicitly preload all languages.
     for (final code in languageCodes) {
-      final data = jsonDecode(
-        await rootBundle.loadString('assets/l10n/$code.json'),
-      ) as Map;
-      _catalogs[code] = data.cast<String, String>();
+      _catalogs[code] = await _load(code);
     }
   }
 
+  static Future<Map<String, String>> _load(String code) async {
+    final text = await rootBundle.loadString(
+      'assets/l10n/$code.json',
+      cache: false,
+    );
+    return (jsonDecode(text) as Map).cast<String, String>();
+  }
+
+  static int _selection = 0;
+
+  static Future<AppStringsLocale> select(String code) {
+    final selection = ++_selection;
+    final result = AppStringsLocale(Locale(code));
+    if (_catalogs.containsKey(code)) {
+      language = code;
+      return SynchronousFuture(result);
+    }
+    return _load(code).then((catalog) {
+      if (selection == _selection) {
+        _catalogs
+          ..clear()
+          ..[code] = catalog;
+        language = code;
+      }
+      return result;
+    });
+  }
+
   static Locale resolve(List<Locale>? requested, Iterable<Locale> supported) {
-    language =
+    final code =
         (requested ?? const <Locale>[])
             .map((locale) => locale.languageCode)
             .where(languageCodes.contains)
             .firstOrNull ??
         'en';
-    return Locale(language);
+    return Locale(code);
   }
 
-  static String? paletteKey(String? saved) {
+  static Future<String?> paletteKey(String? saved) async {
     if (saved == null || saved.startsWith('PANTONE ')) return saved;
-    for (final entry in (_catalogs['zh'] ?? <String, String>{}).entries) {
+    // A legacy preference may contain the translated palette name.
+    for (final entry in (_catalogs['zh'] ?? await _load('zh')).entries) {
       if (entry.key.startsWith('PANTONE ') && entry.value == saved) {
         return entry.key;
       }
@@ -94,10 +125,8 @@ class AppStringsDelegate extends LocalizationsDelegate<AppStringsLocale> {
   bool isSupported(Locale locale) =>
       AppStrings.languageCodes.contains(locale.languageCode);
   @override
-  Future<AppStringsLocale> load(Locale locale) {
-    AppStrings.language = locale.languageCode;
-    return SynchronousFuture(AppStringsLocale(locale));
-  }
+  Future<AppStringsLocale> load(Locale locale) =>
+      AppStrings.select(locale.languageCode);
 
   @override
   bool shouldReload(AppStringsDelegate old) => false;

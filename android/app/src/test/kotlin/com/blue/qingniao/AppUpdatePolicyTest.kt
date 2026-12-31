@@ -47,4 +47,12 @@ class AppUpdatePolicyTest {
         assertFalse(AppUpdatePolicy.validDigest("a".repeat(63)))
         assertFalse(AppUpdatePolicy.validDigest("g".repeat(64)))
     }
+
+    @Test fun localBuildDoesNotPromptToInstallAnOlderReleaseWithAHigherCiCode() {
+        assertTrue(AppUpdatePolicy.olderRelease("0.1.4", "0.1.3"))
+        assertTrue(AppUpdatePolicy.olderRelease("1.0.0", "0.9.99"))
+        assertFalse(AppUpdatePolicy.olderRelease("0.1.4", "0.1.10"))
+        assertFalse(AppUpdatePolicy.olderRelease("0.1.4", "0.1.4"))
+        assertFalse(AppUpdatePolicy.olderRelease(null, "0.1.4"))
+    }
 }

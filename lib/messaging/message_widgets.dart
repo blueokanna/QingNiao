@@ -29,6 +29,7 @@ class ConversationTile extends StatelessWidget {
     this.sims = const [],
     this.selected = false,
     this.selectionMode = false,
+    this.corners,
   });
 
   static const radius = 26.0;
@@ -40,6 +41,7 @@ class ConversationTile extends StatelessWidget {
   final bool showSim;
   final bool selected;
   final bool selectionMode;
+  final BorderRadius? corners;
 
   @override
   Widget build(BuildContext context) {
@@ -49,165 +51,160 @@ class ConversationTile extends StatelessWidget {
     final timestamp = Text(
       MessageFormat.inboxTime(thread.date),
       style: context.texts.labelSmall?.copyWith(
-        color: unread > 0 ? scheme.primary : scheme.onSurfaceVariant,
+        color: unread == 0
+            ? scheme.onSurfaceVariant
+            : scheme.brightness == Brightness.dark
+            ? scheme.primaryFixedDim
+            : scheme.onPrimaryFixedVariant,
         fontWeight: unread > 0 ? FontWeight.w700 : FontWeight.w500,
         fontFeatures: const [FontFeature.tabularFigures()],
       ),
     );
     return Semantics(
       selected: selectionMode ? selected : null,
-      child: RepaintBoundary(
-        child: AuroraGlass(
-          radius: radius,
-          border: selected || unread > 0,
-          borderColor: scheme.primary.withValues(alpha: selected ? .4 : .16),
-          color: selected
-              ? scheme.secondaryContainer
-              : unread > 0
-              ? Color.alphaBlend(
-                  scheme.primary.withValues(alpha: .045),
-                  scheme.surfaceContainerLow,
-                )
-              : scheme.surfaceContainerLow,
-          child: AuroraPressable(
-            onTap: onTap,
-            onLongPress: onLongPress,
-            borderRadius: BorderRadius.circular(radius),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
-              child: Row(
-                crossAxisAlignment: largeText
-                    ? CrossAxisAlignment.start
-                    : CrossAxisAlignment.center,
-                children: [
-                  Stack(
-                    clipBehavior: Clip.none,
+      child: AuroraGlass(
+        radius: radius,
+        corners: corners,
+        border: selected,
+        borderColor: scheme.primary,
+        color: selected
+            ? scheme.secondaryContainer
+            : unread > 0
+            ? scheme.brightness == Brightness.dark
+                  ? scheme.surfaceContainer
+                  : scheme.surfaceContainerLowest
+            : scheme.surfaceContainerLow,
+        child: AuroraPressable(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          borderRadius: corners ?? BorderRadius.circular(radius),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            child: Row(
+              crossAxisAlignment: largeText
+                  ? CrossAxisAlignment.start
+                  : CrossAxisAlignment.center,
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    if (selectionMode)
+                      SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: Icon(
+                          selected
+                              ? Icons.check_circle_rounded
+                              : Icons.radio_button_unchecked_rounded,
+                          color: selected ? scheme.primary : scheme.outline,
+                        ),
+                      )
+                    else
+                      AuroraAvatar(
+                        seed: thread.address,
+                        size: 48,
+                        unread: unread > 0,
+                        label: thread.isGroup ? null : thread.title,
+                        icon: thread.isGroup ? Icons.groups_2_rounded : null,
+                        heroTag: 'thread-avatar-${thread.threadId}',
+                      ),
+                    if (unread > 0)
+                      PositionedDirectional(
+                        end: -4,
+                        top: -4,
+                        child: Semantics(
+                          label: '${tr('Unread')}: $unread',
+                          excludeSemantics: true,
+                          child: AuroraBadge(count: unread, small: true),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(width: 13),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (selectionMode)
-                        SizedBox(
-                          width: 54,
-                          height: 54,
-                          child: Icon(
-                            selected
-                                ? Icons.check_circle_rounded
-                                : Icons.radio_button_unchecked_rounded,
-                            color: selected ? scheme.primary : scheme.outline,
+                      Row(
+                        children: [
+                          if (thread.pinned)
+                            Padding(
+                              padding: const EdgeInsetsDirectional.only(end: 4),
+                              child: Icon(
+                                Icons.push_pin_rounded,
+                                semanticLabel: tr('Pinned'),
+                                size: 13,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          Expanded(
+                            child: Text(
+                              thread.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.texts.titleMedium?.copyWith(
+                                fontWeight: unread > 0
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
+                                color: scheme.onSurface,
+                              ),
+                            ),
                           ),
-                        )
-                      else
-                        AuroraAvatar(
-                          seed: thread.address,
-                          size: 54,
-                          unread: unread > 0,
-                          label: thread.isGroup ? null : thread.title,
-                          icon: thread.isGroup ? Icons.groups_2_rounded : null,
-                          heroTag: 'thread-avatar-${thread.threadId}',
-                        ),
-                      if (unread > 0)
-                        PositionedDirectional(
-                          end: -4,
-                          top: -4,
-                          child: Semantics(
-                            label: '${tr('Unread')}: $unread',
-                            excludeSemantics: true,
-                            child: AuroraBadge(count: unread, small: true),
+                          if (!largeText) ...[
+                            const SizedBox(width: 8),
+                            timestamp,
+                          ],
+                        ],
+                      ),
+                      if (largeText) ...[const SizedBox(height: 3), timestamp],
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          if (thread.hasMms)
+                            Padding(
+                              padding: const EdgeInsetsDirectional.only(end: 5),
+                              child: Icon(
+                                Icons.image_outlined,
+                                size: 14,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          Expanded(
+                            child: Text(
+                              _previewText(thread),
+                              maxLines: largeText ? 2 : 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.texts.bodyMedium?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                                fontWeight: unread > 0
+                                    ? FontWeight.w500
+                                    : FontWeight.w400,
+                              ),
+                            ),
                           ),
+                        ],
+                      ),
+                      if (thread.hasOtp || showSim) ...[
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (thread.hasOtp)
+                              OtpChip(code: thread.otp!, compact: true),
+                            if (showSim)
+                              SimBadge(
+                                subscriptionId: thread.subscriptionId,
+                                sims: sims,
+                              ),
+                          ],
                         ),
+                      ],
                     ],
                   ),
-                  const SizedBox(width: 13),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            if (thread.pinned)
-                              Padding(
-                                padding: const EdgeInsetsDirectional.only(
-                                  end: 4,
-                                ),
-                                child: Icon(
-                                  Icons.push_pin_rounded,
-                                  semanticLabel: tr('Pinned'),
-                                  size: 13,
-                                  color: scheme.primary,
-                                ),
-                              ),
-                            Expanded(
-                              child: Text(
-                                thread.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: context.texts.titleMedium?.copyWith(
-                                  fontWeight: unread > 0
-                                      ? FontWeight.w700
-                                      : FontWeight.w600,
-                                  color: scheme.onSurface,
-                                ),
-                              ),
-                            ),
-                            if (!largeText) ...[
-                              const SizedBox(width: 8),
-                              timestamp,
-                            ],
-                          ],
-                        ),
-                        if (largeText) ...[
-                          const SizedBox(height: 3),
-                          timestamp,
-                        ],
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            if (thread.hasMms)
-                              Padding(
-                                padding: const EdgeInsetsDirectional.only(
-                                  end: 5,
-                                ),
-                                child: Icon(
-                                  Icons.image_outlined,
-                                  size: 14,
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            Expanded(
-                              child: Text(
-                                _previewText(thread),
-                                maxLines: largeText ? 2 : 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: context.texts.bodyMedium?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                  fontWeight: unread > 0
-                                      ? FontWeight.w500
-                                      : FontWeight.w400,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (thread.hasOtp || showSim) ...[
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              if (thread.hasOtp)
-                                OtpChip(code: thread.otp!, compact: true),
-                              if (showSim)
-                                SimBadge(
-                                  subscriptionId: thread.subscriptionId,
-                                  sims: sims,
-                                ),
-                            ],
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -553,7 +550,9 @@ class MessageBubble extends StatelessWidget {
           Text(
             message.sender,
             style: context.texts.labelSmall?.copyWith(
-              color: scheme.primary,
+              color: scheme.brightness == Brightness.dark
+                  ? scheme.primaryFixedDim
+                  : scheme.onPrimaryFixedVariant,
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -592,10 +591,8 @@ class MessageBubble extends StatelessWidget {
             Text(
               MessageFormat.time(message.date),
               style: context.texts.labelSmall?.copyWith(
-                fontSize: 10,
-                color: outgoing
-                    ? context.aurora.outgoingText.withValues(alpha: .6)
-                    : scheme.onSurfaceVariant.withValues(alpha: .7),
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: outgoing ? aurora.outgoingText : scheme.onSurfaceVariant,
               ),
             ),
             if (outgoing) _DeliveryMark(state: message.delivery, onDark: true),
@@ -642,27 +639,7 @@ class MessageBubble extends StatelessWidget {
       ),
       decoration: ShapeDecoration(
         shape: border,
-        color: outgoing ? null : aurora.incomingBubble,
-        gradient: outgoing ? aurora.outgoingGradient : null,
-        shadows: outgoing
-            ? [
-                BoxShadow(
-                  color: scheme.primary.withValues(alpha: .08),
-                  blurRadius: 18,
-                  offset: const Offset(0, 6),
-                ),
-              ]
-            : [
-                BoxShadow(
-                  color: Colors.black.withValues(
-                    alpha: Theme.of(context).brightness == Brightness.dark
-                        ? .18
-                        : .045,
-                  ),
-                  blurRadius: 14,
-                  offset: const Offset(0, 5),
-                ),
-              ],
+        color: outgoing ? aurora.outgoingBubble : aurora.incomingBubble,
       ),
       child: DefaultTextStyle.merge(
         style: context.texts.bodyLarge?.copyWith(
@@ -1052,7 +1029,8 @@ class MessageComposer extends StatelessWidget {
   });
 
   final TextEditingController controller;
-  final SegmentInfo segment;
+  // MMS has no SMS segment budget.
+  final SegmentInfo? segment;
   final VoidCallback onSend;
   final FocusNode? focusNode;
   final bool sending;
@@ -1095,38 +1073,41 @@ class MessageComposer extends StatelessWidget {
                         tooltip: tr("Schedule message"),
                         onTap: enabled ? onSchedule : null,
                       ),
-                    const Spacer(),
+                    if (simLabel != null) const SizedBox(width: 8),
                     if (simLabel != null)
-                      Flexible(
-                        child: AuroraPressable(
-                          onTap: enabled ? onPickSim : null,
-                          borderRadius: BorderRadius.circular(12),
-                          child: AuroraGlass(
-                            radius: 11,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 12,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.sim_card_outlined,
-                                  size: 12,
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                                const SizedBox(width: 4),
-                                Flexible(
-                                  child: Text(
-                                    simLabel!,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: context.texts.labelSmall?.copyWith(
-                                      fontSize: 10.5,
+                      Expanded(
+                        child: Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: AuroraPressable(
+                            onTap: enabled ? onPickSim : null,
+                            borderRadius: BorderRadius.circular(12),
+                            child: AuroraGlass(
+                              radius: 11,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 12,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.sim_card_outlined,
+                                    size: 12,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      simLabel!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: context.texts.labelSmall?.copyWith(
+                                        fontSize: 10.5,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -1172,7 +1153,7 @@ class MessageComposer extends StatelessWidget {
                     enabled:
                         enabled &&
                         !sending &&
-                        controller.text.trim().isNotEmpty,
+                        (attachments > 0 || controller.text.trim().isNotEmpty),
                     sending: sending,
                     onTap: onSend,
                   ),
@@ -1182,38 +1163,17 @@ class MessageComposer extends StatelessWidget {
             const SizedBox(height: 4),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      segment.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.texts.labelSmall?.copyWith(
-                        fontSize: 10,
-                        color: segment.segments > 1
-                            ? scheme.tertiary
-                            : scheme.onSurfaceVariant,
-                      ),
-                    ),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  segment?.label ?? tr('MMS'),
+                  style: context.texts.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    fontWeight: (segment?.segments ?? 0) > 1
+                        ? FontWeight.w700
+                        : null,
                   ),
-                  const Spacer(),
-                  if (segment.segments > 1)
-                    Flexible(
-                      child: Text(
-                        tr("This message will be sent in {p0} segments", [
-                          segment.segments,
-                        ]),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.end,
-                        style: context.texts.labelSmall?.copyWith(
-                          fontSize: 10,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                ],
+                ),
               ),
             ),
           ],
@@ -1286,53 +1246,56 @@ class _SendButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = context.colors;
     final shape = enabled ? MaterialShapes.cookie9Sided : MaterialShapes.circle;
-    return Padding(
-      padding: const EdgeInsets.all(3),
-      child: AuroraPressable(
-        onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(24),
-        child: AnimatedContainer(
-          duration: AuroraMotion.duration(context, AuroraMotion.base),
-          curve: AuroraMotion.emphasized,
-          width: 46,
-          height: 46,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: enabled
-                ? LinearGradient(
-                    colors: [
-                      scheme.primary,
-                      Color.lerp(scheme.primary, scheme.secondary, .65)!,
-                    ],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
+    return Tooltip(
+      message: tr('Send'),
+      child: Padding(
+        padding: const EdgeInsets.all(2),
+        child: AuroraPressable(
+          onTap: enabled ? onTap : null,
+          borderRadius: BorderRadius.circular(24),
+          child: AnimatedContainer(
+            duration: AuroraMotion.duration(context, AuroraMotion.base),
+            curve: AuroraMotion.emphasized,
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: enabled
+                  ? LinearGradient(
+                      colors: [
+                        scheme.primary,
+                        Color.lerp(scheme.primary, scheme.secondary, .65)!,
+                      ],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    )
+                  : null,
+              color: enabled
+                  ? null
+                  : scheme.surfaceContainerHighest.withValues(alpha: .6),
+            ),
+            child: sending
+                ? const Center(
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: AuroraLoading(size: 18),
+                    ),
                   )
-                : null,
-            color: enabled
-                ? null
-                : scheme.surfaceContainerHighest.withValues(alpha: .6),
+                : AuroraShapeContainer(
+                    shape: shape,
+                    size: 48,
+                    progress: 0,
+                    color: Colors.transparent,
+                    child: Icon(
+                      Icons.arrow_upward_rounded,
+                      size: 21,
+                      color: enabled
+                          ? scheme.onPrimary
+                          : scheme.onSurfaceVariant.withValues(alpha: .5),
+                    ),
+                  ),
           ),
-          child: sending
-              ? const Center(
-                  child: SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: AuroraLoading(size: 18),
-                  ),
-                )
-              : AuroraShapeContainer(
-                  shape: shape,
-                  size: 46,
-                  progress: 0,
-                  color: Colors.transparent,
-                  child: Icon(
-                    Icons.arrow_upward_rounded,
-                    size: 21,
-                    color: enabled
-                        ? scheme.onPrimary
-                        : scheme.onSurfaceVariant.withValues(alpha: .5),
-                  ),
-                ),
         ),
       ),
     );

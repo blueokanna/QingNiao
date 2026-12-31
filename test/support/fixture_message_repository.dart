@@ -41,6 +41,15 @@ class FixtureMessageRepository extends MessageRepository {
   Future<void> requestAccess() async {}
 
   @override
+  Future<Set<int>> matchingThreadIds(String query) async => {
+    for (final thread in await conversations(
+      query: query,
+      filter: 'everything',
+    ))
+      thread.threadId,
+  };
+
+  @override
   Future<List<ThreadSummary>> conversations({
     String query = '',
     String filter = 'all',

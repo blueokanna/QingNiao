@@ -132,6 +132,7 @@ class ThreadSummary {
     bool? archived,
     bool? blocked,
     int? unread,
+    ({MessageCategory category, String? otp})? analysis,
   }) => ThreadSummary(
     threadId: threadId,
     address: address,
@@ -144,8 +145,8 @@ class ThreadSummary {
     pinned: pinned ?? this.pinned,
     archived: archived ?? this.archived,
     blocked: blocked ?? this.blocked,
-    category: category,
-    otp: otp,
+    category: analysis?.category ?? category,
+    otp: analysis == null ? otp : analysis.otp,
     recipients: recipients,
     count: count,
     hasMms: hasMms,

@@ -149,9 +149,22 @@ class _ComposeScreenState extends State<ComposeScreen>
     if (selected != null && mounted) setState(() => _simId = selected);
   }
 
+  // The keyboard may still contain an unsubmitted recipient when Send is tapped.
+  bool get _useMms {
+    if (_attachment != null || _recipients.length > 1) return true;
+    final pending = _recipientInput.text.trim();
+    return _recipients.isNotEmpty &&
+        pending.isNotEmpty &&
+        pending != _recipients.first.number;
+  }
+
   Future<void> _schedule() async {
+    if (_useMms) return;
     _addRecipient(_recipientInput.text);
-    final body = _body.text.trim();
+    final body = MessageFormat.outgoingBody(
+      _body.text,
+      AppScope.of(context).signature,
+    );
     if (body.isEmpty) {
       showAuroraSnack(
         context,
@@ -195,8 +208,8 @@ class _ComposeScreenState extends State<ComposeScreen>
         at: at.millisecondsSinceEpoch,
         subscriptionId: _simId,
       );
-      _body.clear();
       if (mounted) {
+        _body.clear();
         showAuroraSnack(
           context,
           tr("Scheduled for {p0}", [
@@ -213,22 +226,21 @@ class _ComposeScreenState extends State<ComposeScreen>
     if (_sending) return;
     // Tapping Send does not submit the phone keyboard's current value.
     _addRecipient(_recipientInput.text);
-    final body = _body.text.trim();
+    final full = MessageFormat.outgoingBody(
+      _body.text,
+      AppScope.of(context).signature,
+    );
     if (_recipients.isEmpty) {
       setState(() => _error = tr("Add at least one recipient"));
       return;
     }
-    if (body.isEmpty && _attachment == null) return;
+    if (full.isEmpty && _attachment == null) return;
     setState(() {
       _sending = true;
       _error = null;
     });
     try {
-      final signature = AppScope.of(context).signature.trim();
-      final full = signature.isEmpty || body.isEmpty
-          ? body
-          : '$body\n\n$signature';
-      if (_attachment != null || _recipients.length > 1) {
+      if (_useMms) {
         await widget.repository.sendMms(
           recipients: _recipients
               .map((item) => item.number)
@@ -276,10 +288,15 @@ class _ComposeScreenState extends State<ComposeScreen>
                   ? tr("Enter a number or choose a contact")
                   : tr("Recipients: {p0}", [_recipients.length]),
               actions: [
-                AuroraIconButton(
-                  icon: Icons.schedule_rounded,
-                  tooltip: tr('Schedule message'),
-                  onPressed: _sending ? null : _schedule,
+                ListenableBuilder(
+                  listenable: _recipientInput,
+                  builder: (context, _) => _useMms
+                      ? const SizedBox.shrink()
+                      : AuroraIconButton(
+                          icon: Icons.schedule_rounded,
+                          tooltip: tr('Schedule message'),
+                          onPressed: _sending ? null : _schedule,
+                        ),
                 ),
                 AuroraIconButton(
                   icon: Icons.send_rounded,
@@ -394,8 +411,10 @@ class _ComposeScreenState extends State<ComposeScreen>
                               ),
                             ),
                             IconButton(
-                              onPressed: () =>
-                                  setState(() => _attachment = null),
+                              tooltip: tr('Remove attachment'),
+                              onPressed: _sending
+                                  ? null
+                                  : () => setState(() => _attachment = null),
                               icon: const Icon(Icons.close_rounded, size: 16),
                             ),
                           ],
@@ -427,33 +446,41 @@ class _ComposeScreenState extends State<ComposeScreen>
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Row(
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       if (_sims.isNotEmpty)
-                        Flexible(
-                          child: ActionChip(
-                            avatar: const Icon(
-                              Icons.sim_card_outlined,
-                              size: 15,
-                            ),
-                            label: Text(
-                              _simId == null
-                                  ? tr('Choose SIM')
-                                  : MessageSimSource.resolve(
-                                      _simId!,
-                                      _sims,
-                                    ).label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            onPressed: _sending ? null : _pickSim,
+                        ActionChip(
+                          avatar: const Icon(Icons.sim_card_outlined, size: 15),
+                          label: Text(
+                            _simId == null
+                                ? tr('Choose SIM')
+                                : MessageSimSource.resolve(
+                                    _simId!,
+                                    _sims,
+                                  ).label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
+                          onPressed: _sending ? null : _pickSim,
                         ),
-                      const Spacer(),
-                      Text(
-                        MessageFormat.segment(_body.text).label,
-                        style: context.texts.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
+                      ListenableBuilder(
+                        listenable: Listenable.merge([_body, _recipientInput]),
+                        builder: (context, _) => Text(
+                          _useMms
+                              ? tr('MMS')
+                              : MessageFormat.segment(
+                                  MessageFormat.outgoingBody(
+                                    _body.text,
+                                    AppScope.maybeOf(context)?.signature ?? '',
+                                  ),
+                                ).label,
+                          style: context.texts.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
                     ],

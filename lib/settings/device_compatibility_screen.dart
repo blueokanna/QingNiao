@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../aurora/aurora_theme.dart';
 import '../aurora/aurora_widgets.dart';
+import '../messaging/format.dart';
 import '../messaging/message_repository.dart';
 import '../messaging/models.dart';
 
@@ -20,6 +21,7 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
   Map<dynamic, dynamic>? _device;
   Map<dynamic, dynamic>? _access;
   Map<dynamic, dynamic>? _capabilities;
+  Map<dynamic, dynamic>? _delivery;
   bool _testing = false;
   bool _requestingAccess = false;
   bool _loading = true;
@@ -57,12 +59,17 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
         widget.repository.invoke<Map>('deviceDiagnostics'),
         widget.repository.invoke<Map>('access'),
         widget.repository.invoke<Map>('notificationCapabilities'),
+        // A damaged or busy journal must not hide the role and permission controls.
+        widget.repository
+            .invoke<Map>('incomingSmsStatus')
+            .catchError((_) => null),
       ]);
       if (!mounted || request != _request) return;
       setState(() {
         _device = data[0];
         _access = data[1];
         _capabilities = data[2];
+        _delivery = data[3];
       });
     } catch (_) {
       if (mounted && request == _request) {
@@ -71,6 +78,47 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
     } finally {
       if (mounted && request == _request) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _retryIncoming() async {
+    final request = ++_request;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final status = await widget.repository.invoke<Map>('retryIncomingSms');
+      if (!mounted || request != _request) return;
+      setState(() => _delivery = status);
+    } catch (_) {
+      if (!mounted || request != _request) return;
+      setState(() => _error = tr('Unable to read device status. Try again.'));
+    } finally {
+      if (mounted && request == _request) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _openStartup() async {
+    try {
+      if (await widget.repository.openAutoStartSettings()) return;
+    } catch (_) {
+      if (mounted) await _open('appSettings');
+    }
+    if (mounted) {
+      showAuroraSnack(
+        context,
+        tr('Startup settings are unavailable. Use App info instead.'),
+      );
+    }
+  }
+
+  Future<void> _openBatterySettings() async {
+    try {
+      if (await widget.repository.requestBatteryUnrestricted()) return;
+    } catch (_) {
+      // Android may restrict both the request dialog and the optimization list.
+    }
+    if (mounted) await _open('appSettings');
   }
 
   Future<void> _open(String method, [MessageRecord? arguments]) async {
@@ -155,6 +203,75 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
     }
   }
 
+  Widget _deliveryStatus(AccessState access) {
+    final stop = _delivery?['lastStopAt'] as int?;
+    final received = _delivery?['receivedAt'] as int?;
+    final completed = _delivery?['completedAt'] as int?;
+    final pending = _delivery?['pending'] as int?;
+    final alert = switch (_delivery?['alert']) {
+      'POSTED' => tr('Notification submitted to Android'),
+      'DISABLED' => tr('Notifications are not allowed'),
+      'FILTERED' => tr('Blocked sender or muted conversation'),
+      'READ' => tr('Already read'),
+      'FAILED' => tr('Notification failed'),
+      _ => null,
+    };
+    return AuroraSection(
+      title: tr('Receiving messages in the background'),
+      children: [
+        if (stop != null)
+          AuroraSettingTile(
+            icon: Icons.power_settings_new_rounded,
+            title: tr('Last recorded app stop'),
+            subtitle:
+                '${MessageFormat.fullDate(stop)} · ${tr('Allow background activity in system settings')}',
+            onTap: () => _open('appSettings'),
+          ),
+        AuroraSettingTile(
+          icon: Icons.move_to_inbox_outlined,
+          title: tr('Last SMS received by Qingniao'),
+          subtitle: received != null
+              ? MessageFormat.fullDate(received)
+              : _delivery == null
+              ? tr('Unavailable')
+              : tr('No recent record'),
+        ),
+        if (completed != null)
+          AuroraSettingTile(
+            icon: Icons.done_all_rounded,
+            title: tr('Last SMS saved to the system inbox'),
+            subtitle: [MessageFormat.fullDate(completed), ?alert].join(' · '),
+          ),
+        if (pending != null && pending > 0) ...[
+          AuroraSettingTile(
+            icon: Icons.schedule_rounded,
+            title: tr('SMS waiting to be saved: {p0}', [pending]),
+          ),
+          if (access.defaultApp && access.readSms && access.receiveSms)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: FilledButton.tonalIcon(
+                onPressed: _loading ? null : _retryIncoming,
+                icon: const Icon(Icons.replay_rounded),
+                label: Text(tr('Retry')),
+              ),
+            ),
+        ],
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+          child: Text(
+            tr(
+              'Android can wake the default SMS app when it is closed. After a force stop, open Qingniao once to resume delivery.',
+            ),
+            style: context.texts.bodySmall?.copyWith(
+              color: context.colors.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _status(
     String label,
     bool? enabled, {
@@ -176,14 +293,14 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
     final systemSmsPackage = access['systemSmsPackage'] as String?;
     final manufacturer = (device['manufacturer'] as String? ?? '')
         .toLowerCase();
-    final oplus = ['oneplus', 'oppo', 'realme'].contains(manufacturer);
+    final oplus = ['oneplus', 'oppo', 'realme', 'oplus'].contains(manufacturer);
     final channels =
         (device['messageChannels'] as List?)?.whereType<Map>().toList(
           growable: false,
         ) ??
         const <Map>[];
     final guidance = switch (manufacturer) {
-      'oneplus' || 'oppo' || 'realme' => tr(
+      'oneplus' || 'oppo' || 'realme' || 'oplus' => tr(
         "ColorOS and OxygenOS may restrict background tasks. If tasks are delayed, check background activity, startup and notification settings. Menu names vary by system version.",
       ),
       'xiaomi' || 'redmi' || 'poco' => tr(
@@ -267,6 +384,7 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
                     ),
                 ],
               ),
+              _deliveryStatus(smsAccess),
               AuroraSection(
                 title: tr('Notification settings'),
                 children: [
@@ -319,11 +437,23 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
               AuroraSection(
                 title: tr('App permissions and background settings'),
                 children: [
+                  if (device['hardwareAccelerated'] case final bool accelerated)
+                    _status(tr('Window hardware acceleration'), accelerated),
                   _status(
                     tr('Background restriction'),
-                    device['batteryRestricted'] as bool?,
-                    yes: tr("Background activity is restricted"),
-                    no: tr("No background restriction reported"),
+                    device['batteryRestricted'] == null
+                        ? null
+                        : device['batteryRestricted'] == false,
+                    yes: tr("No background restriction reported"),
+                    no: tr("Background activity is restricted"),
+                  ),
+                  AuroraSettingTile(
+                    title: tr('Battery optimization exemption'),
+                    subtitle: device['batteryOptimizationExcluded'] == true
+                        ? tr('Allowed')
+                        : tr('Reduce restrictions while the screen is off'),
+                    icon: Icons.battery_saver_outlined,
+                    onTap: _openBatterySettings,
                   ),
                   _status(
                     tr("Battery saver"),
@@ -338,7 +468,10 @@ class _DeviceCompatibilityScreenState extends State<DeviceCompatibilityScreen>
                     AuroraSettingTile(
                       title: tr('OPPO / OnePlus startup settings'),
                       icon: Icons.power_settings_new_rounded,
-                      onTap: () => _open('autoStartSettings'),
+                      subtitle: tr(
+                        'Open device startup or background settings',
+                      ),
+                      onTap: _openStartup,
                     ),
                   AuroraSettingTile(
                     title: tr('Battery optimization'),

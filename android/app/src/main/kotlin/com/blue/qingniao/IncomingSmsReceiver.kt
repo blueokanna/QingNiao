@@ -12,6 +12,7 @@ import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.provider.Telephony
+import android.telephony.TelephonyManager
 import android.util.Log
 import android.util.LruCache
 import java.util.concurrent.atomic.AtomicBoolean
@@ -92,7 +93,7 @@ internal object IncomingSmsIntake {
         } catch (error: Exception) {
             if (journaled) {
                 Log.w("IncomingSms", "SMS remains journaled: ${error.javaClass.simpleName}")
-                IncomingSmsRecovery.schedule(app)
+                IncomingSmsRecovery.schedule(app, deliveryFailed = true)
             } else {
                 Log.e("IncomingSms", "Both SMS storage paths failed: ${error.javaClass.simpleName}")
                 try {
@@ -110,9 +111,25 @@ internal object IncomingSmsIntake {
 private val receivedTimes = AtomicLong(0)
 
 internal fun decodeIncomingSms(context: Context, intent: Intent): IncomingSms? = try {
-    val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent)
+    val subscription = SimSubscriptions.incomingId(context, intent)
+    // Some ROMs omit the format on SMS_RECEIVED. The framework rejects null
+    // formats before its GSM/CDMA fallback, even for an otherwise valid PDU.
+    val format = when (val supplied = intent.getStringExtra("format")?.trim()?.lowercase()) {
+        "3gpp", "3gpp2" -> supplied
+        else -> {
+            val cdma = runCatching {
+                val phones = context.getSystemService(TelephonyManager::class.java)
+                val phone = if (SmsSubscriptionIdentity.validId(subscription))
+                    phones.createForSubscriptionId(subscription) else phones
+                phone.phoneType == TelephonyManager.PHONE_TYPE_CDMA
+            }.getOrDefault(false)
+            if (cdma) "3gpp2" else "3gpp"
+        }
+    }
+    val normalized = if (format == intent.getStringExtra("format")) intent
+        else Intent(intent).putExtra("format", format)
+    val parts = Telephony.Sms.Intents.getMessagesFromIntent(normalized)
     if (parts.isNullOrEmpty()) null else {
-        val subscription = SimSubscriptions.incomingId(context, intent)
         val first = parts[0]
         val pdus = ArrayList<ByteArray>(parts.size)
         val body = StringBuilder()
@@ -121,8 +138,7 @@ internal fun decodeIncomingSms(context: Context, intent: Intent): IncomingSms? =
             body.append(part.messageBody.orEmpty())
         }
         IncomingSms(
-            IncomingSms.key(pdus, intent.getStringExtra("format"),
-                subscription, SimSubscriptions.incomingSlot(intent)),
+            IncomingSms.key(pdus, format, subscription, SimSubscriptions.incomingSlot(intent)),
             first.originatingAddress ?: "Unknown number",
             body.toString(),
             receivedTimes.updateAndGet { maxOf(System.currentTimeMillis(), it + 1) },

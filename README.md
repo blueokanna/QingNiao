@@ -14,7 +14,7 @@
 | --- | --- |
 | 支持平台 | Android 12 及以上（API 31+） |
 | 应用包名 | `com.blue.qingniao` |
-| 当前源码版本 | **0.1.2** · Android versionCode **4009** |
+| 当前源码版本 | **0.1.4** · `pubspec.yaml` 默认 versionCode **2** |
 | 技术栈 | Flutter / Dart · Kotlin · Rust |
 | 设计 | Material 3 组件、Expressive 形状与 Aurora 动效 |
 | 许可证 | [PolyForm Small Business License 1.0.0](LICENSE) |
@@ -28,16 +28,16 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/preview-dark.png" alt="青鸟 0.1.2 深色界面：收件箱、会话与设置">
+  <img src="docs/images/preview-dark.png" alt="青鸟深色收件箱、会话与设置">
 </p>
 
 <p align="center">
-  <img src="docs/images/preview-navigation.png" alt="青鸟 0.1.2 导航栏外观：白色边缘高光开关、模糊强度与表面不透明度">
+  <img src="docs/images/preview-navigation.png" alt="青鸟导航栏的边缘高光开关、模糊强度与表面不透明度">
 </p>
 
-<p align="center"><sub>0.1.2 界面由 <code>test/preview_screens_test.dart</code> 用真实 widget 树离屏渲染，<code>tool/compose_previews.py</code> 排版。会话与 SIM 信息为测试夹具，不是真机短信。</sub></p>
+<p align="center"><sub>界面由 <code>test/preview_screens_test.dart</code> 用真实组件离屏渲染，<code>tool/compose_previews.py</code> 排版。会话和 SIM 信息均使用测试数据。</sub></p>
 
-0.1.2 加入持久化收件恢复与 GitHub Release 更新流程，修复手输号码发送和外部短信链接预填，完善每条消息的 SIM/eSIM 来源、滑动圆角、带文字的写短信入口与可关闭的导航高光。接收机制及验证范围见 [可靠性与性能说明](docs/reliability-and-performance.md)；正式 APK 的发布状态以 [GitHub Releases](https://github.com/blueokanna/qingniao/releases) 为准。
+Android 12 及以上由系统显示适配明暗主题的青鸟启动动画。[桌面图标](assets/branding/qingniao_bird.svg) 使用青碧底色。状态栏小图标使用系统着色的青鸟剪影，提供 [SVG](assets/branding/qingniao_notification.svg) 和 [透明底 PNG](assets/branding/qingniao_notification_512.png)。展开短信通知时，部分系统会显示彩色桌面图标。收件、默认短信角色和内存实测见 [可靠性与性能说明](docs/reliability-and-performance.md)。正式 APK 以 [GitHub Releases](https://github.com/blueokanna/qingniao/releases) 为准。
 
 <details>
 <summary>重新生成预览图（PowerShell）</summary>
@@ -74,7 +74,7 @@ python tool/compose_previews.py
 
 ### Material 3 Expressive
 
-界面以 Material 3 组件、色调表面和 Expressive 形状为基础，头像使用缓慢的形状过渡。系统动态取色读取 Android 色阶，在 HCT 色彩空间将彩度调整为原值的 80%，尽量保留色相与明度；最终显示受色域约束。手动参考色板独立于此调整。
+收件箱、会话、验证码与设置共用 Material 3 主题和 Expressive 形状。头像在已读状态改变时过渡，静止时停止更新。窗口宽度达到 840 dp 时，底部导航切换为侧边导航。系统动态取色使用 Android 色阶，在 HCT 色彩空间将彩度调整为原值的 80%，尽量保留色相与明度。手动参考色板保持原色。
 
 底部胶囊使用裁剪范围内的实时高斯背景模糊，直接参与当前画面的合成，不使用背景截图。在「外观 → 导航栏外观」中可设置模糊强度 **0–32**、表面不透明度 **55%–95%**；拖动时预览，松手后保存，强度为 0 时关闭模糊。边缘高光开关控制胶囊轮廓的细白光带，默认开启，并随深浅主题调节亮度；关闭后保留基础轮廓。高对比度模式提高表面遮罩浓度。
 
@@ -84,19 +84,21 @@ Rust 根据持久化的安装随机种子生成 **32 × 32 RGBA 参数图**，�
 
 Flutter `FragmentProgram` 在 GPU 上合成背景与星点。亮度以 64–160 秒、漂移以 240–600 秒为基础时间尺度连续演变，单轴位移不超过 1.2 个逻辑像素，形成细微、缓慢且各不相同的变化。Android 启用 Impeller，由引擎选择设备可用的 GPU 后端；资源加载失败时保留静态 Canvas 回退。
 
-Aurora 将星点与头像的环境更新限制为每秒最多 30 次，交互弹簧仍跟随显示 VSync。省电或减少动态效果时冻结当前星空；AMOLED 保留纯黑底与低亮度星点。退出的标签页在过渡后释放，形状缓存有数量上限，内存压力下清理可释放缓存。
+星空每秒最多更新 30 次，交互弹簧跟随显示 VSync。省电或减少动态效果时冻结当前星空。AMOLED 模式保留纯黑底与低亮度星点。应用进入后台或收到内存压力通知时会释放搜索索引、形状缓存和可回收的图片。搜索按页读取短信与彩信主题，清空搜索词后也会释放索引。
 
 这些是实现机制，并非功耗或帧率的测量结论。性能评估应使用目标设备上的 profile 构建。
 
 ## 开始使用
 
 1. 安装与设备架构匹配的 APK。升级已有安装时，必须使用相同签名证书和更高的版本代码。
-2. 打开青鸟，通过应用内入口申请系统默认短信角色，并按需授予短信、联系人及通知权限。
+2. 打开青鸟，点「设为默认短信应用」，在 Android 弹窗中选择青鸟并确认。若系统没有弹窗，点「打开系统默认应用设置」，进入「短信应用」选择青鸟。按需授予短信、联系人及通知权限。
 3. 在设置中选择 SIM、通知和外观偏好；仅在需要跨设备同步时配置联网功能。
 
 青鸟取得默认短信角色后，Android 可在界面关闭或进程被系统回收时启动原生接收器。接收器将短信保存到系统收件箱，再按系统通知权限、通知渠道和应用偏好发出提醒。默认角色收到 `SMS_RECEIVED` 时也会进入同一套入库与去重流程。若在系统设置中强行停止应用，需要重新打开青鸟以恢复接收。重启后的普通短信以设备首次解锁后的系统投递为准。 [短信投递与验收](docs/reliability-and-performance.md)
 
-OnePlus 的 ColorOS 和 OxygenOS 版本都可在「设置 → 设备诊断」申请 Android 默认短信角色，并核对系统当前选择的应用。该页也提供应用通知权限、各 SIM 通知渠道、测试通知和厂商后台设置入口。有多个短信通知渠道时，可选择要测试的渠道。
+「设置 → 设备与权限诊断」显示当前默认短信应用、短信组件注册情况和窗口硬件加速状态。「短信如何唤醒青鸟」列出最近的接收时间、写入系统收件箱的时间和通知提交结果。若有待写入的短信，恢复默认角色和权限后可以点「重试」。测试通知只验证通知渠道，不能验证运营商投递。
+
+在 OnePlus、OPPO 或 realme 上，如果清理后台后收不到短信，请在系统的应用管理中找到青鸟，检查自动启动、允许后台活动和通知设置。不同系统版本菜单可能不同。厂商限制直接跳转时，青鸟会打开应用信息页。若系统把应用标记为已停止，需重新打开一次。应用只能补写已经收到并暂存的短信。
 
 青鸟使用 Android 的默认短信角色和应用沙箱，在已 root 的设备上也走相同流程。从最近任务划掉青鸟后，系统仍可唤醒原生接收器。若系统将该操作视为强行停止，需要重新打开青鸟后再接收。
 

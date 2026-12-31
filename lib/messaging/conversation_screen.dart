@@ -107,7 +107,7 @@ class _ConversationScreenState extends State<ConversationScreen>
   Future<void> _initialize() async {
     try {
       await _refreshSims();
-      final draft = await widget.repository.draft(widget.thread.address);
+      final draft = await widget.repository.draft(_draftKey);
       if (!mounted) return;
       setState(() {
         if (draft != null && draft.isNotEmpty && _body.text.isEmpty) {
@@ -164,9 +164,13 @@ class _ConversationScreenState extends State<ConversationScreen>
     _draftTimer = Timer(const Duration(milliseconds: 500), _saveDraft);
   }
 
+  String get _draftKey => widget.thread.isGroup
+      ? 'group:${widget.thread.threadId}'
+      : widget.thread.address;
+
   Future<void> _saveDraft() async {
     try {
-      await widget.repository.saveDraft(widget.thread.address, _body.text);
+      await widget.repository.saveDraft(_draftKey, _body.text);
     } catch (_) {}
   }
 
@@ -266,24 +270,24 @@ class _ConversationScreenState extends State<ConversationScreen>
   }
 
   Future<void> _send() async {
-    final body = _body.text.trim();
-    if (_sending || (body.isEmpty && _attachment == null)) return;
-    final settings = AppScope.of(context);
+    final full = MessageFormat.outgoingBody(
+      _body.text,
+      AppScope.of(context).signature,
+    );
+    if (_sending || (full.isEmpty && _attachment == null)) return;
     setState(() {
       _sending = true;
       _error = null;
     });
     try {
-      final signature = settings.signature.trim();
-      final full = signature.isEmpty || body.isEmpty
-          ? body
-          : '$body\n\n$signature';
-      if (_attachment != null) {
+      if (_useMms) {
         await widget.repository.sendMms(
-          recipients: [widget.thread.address],
+          recipients: widget.thread.isGroup
+              ? widget.thread.recipients
+              : [widget.thread.address],
           body: full,
           subscriptionId: _simId,
-          attachment: _attachment!.uri,
+          attachment: _attachment?.uri,
         );
       } else {
         await widget.repository.send(
@@ -312,8 +316,14 @@ class _ConversationScreenState extends State<ConversationScreen>
     if (mounted) _jumpToLatest();
   }
 
+  bool get _useMms => _attachment != null || widget.thread.isGroup;
+
   Future<void> _schedule() async {
-    final body = _body.text.trim();
+    if (_useMms || _sending) return;
+    final body = MessageFormat.outgoingBody(
+      _body.text,
+      AppScope.of(context).signature,
+    );
     if (body.isEmpty) {
       showAuroraSnack(
         context,
@@ -353,6 +363,7 @@ class _ConversationScreenState extends State<ConversationScreen>
         at: at.millisecondsSinceEpoch,
         subscriptionId: _simId,
       );
+      if (!mounted) return;
       _body.clear();
       await _saveDraft();
       if (mounted) {
@@ -566,11 +577,12 @@ class _ConversationScreenState extends State<ConversationScreen>
             icon: Icons.info_outline_rounded,
             onTap: () => Navigator.pop(context, 'details'),
           ),
-          AuroraSettingTile(
-            title: tr("Block this number"),
-            icon: Icons.block_rounded,
-            onTap: () => Navigator.pop(context, 'block'),
-          ),
+          if (!widget.thread.isGroup)
+            AuroraSettingTile(
+              title: tr("Block this number"),
+              icon: Icons.block_rounded,
+              onTap: () => Navigator.pop(context, 'block'),
+            ),
           AuroraSettingTile(
             title: tr("Archive conversation"),
             icon: Icons.archive_outlined,
@@ -609,8 +621,15 @@ class _ConversationScreenState extends State<ConversationScreen>
                 style: context.texts.headlineSmall,
               ),
               const SizedBox(height: 12),
-              _detailRow(context, tr("Number"), widget.thread.address),
-              _detailRow(context, tr("Name"), widget.thread.title),
+              _detailRow(
+                context,
+                tr("Number"),
+                widget.thread.isGroup
+                    ? widget.thread.recipients.join('\n')
+                    : widget.thread.address,
+              ),
+              if (widget.thread.displayName.isNotEmpty)
+                _detailRow(context, tr("Name"), widget.thread.title),
               _detailRow(
                 context,
                 tr("Conversation ID"),
@@ -782,6 +801,8 @@ class _ConversationScreenState extends State<ConversationScreen>
                             ? tr("Recipients: {p0}", [
                                 widget.thread.recipients.length,
                               ])
+                            : widget.thread.title == widget.thread.address
+                            ? null
                             : MessageFormat.phone(widget.thread.address),
                         actions: [
                           AuroraIconButton(
@@ -930,7 +951,9 @@ class _ConversationScreenState extends State<ConversationScreen>
                       ),
                       IconButton(
                         tooltip: tr("Remove attachment"),
-                        onPressed: () => setState(() => _attachment = null),
+                        onPressed: _sending
+                            ? null
+                            : () => setState(() => _attachment = null),
                         icon: const Icon(Icons.close_rounded, size: 18),
                       ),
                     ],
@@ -941,12 +964,19 @@ class _ConversationScreenState extends State<ConversationScreen>
                 builder: (context, _) => MessageComposer(
                   controller: _body,
                   focusNode: _focus,
-                  segment: MessageFormat.segment(_body.text),
+                  segment: _useMms
+                      ? null
+                      : MessageFormat.segment(
+                          MessageFormat.outgoingBody(
+                            _body.text,
+                            AppScope.maybeOf(context)?.signature ?? '',
+                          ),
+                        ),
                   sending: _sending,
-                  enabled: !selection,
+                  enabled: !selection && !_sending,
                   onSend: _send,
                   onAttach: _pickAttachment,
-                  onSchedule: _schedule,
+                  onSchedule: _useMms ? null : _schedule,
                   onPickSim: _pickSim,
                   simLabel: _simLabel(),
                   attachments: _attachment == null ? 0 : 1,

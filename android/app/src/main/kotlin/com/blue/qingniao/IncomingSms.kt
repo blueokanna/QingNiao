@@ -48,13 +48,16 @@ internal fun ByteArray.toLowerHex(): String = buildString(size * 2) {
 
 internal data class SavedIncomingSms(val threadId: Long, val read: Boolean)
 
+/** Outcome of the most recent inbox write. POSTED means Android accepted notify(). */
+internal enum class SmsAlert { POSTED, DISABLED, FILTERED, READ, FAILED }
+
 /** Keep notification failures outside the durable delivery transaction. */
 internal class IncomingSmsDelivery(private val target: Target) {
     interface Target {
         fun isDefaultSmsApp(): Boolean
         fun persist(message: IncomingSms): SavedIncomingSms?
-        fun complete(key: String)
-        fun notify(message: IncomingSms, saved: SavedIncomingSms)
+        fun complete(key: String, alert: SmsAlert)
+        fun notify(message: IncomingSms, saved: SavedIncomingSms): SmsAlert
         fun notificationFailed(error: Exception)
     }
 
@@ -63,19 +66,14 @@ internal class IncomingSmsDelivery(private val target: Target) {
         // write access even if role state is momentarily unavailable or stale.
         if (!fromSystemDelivery && !target.isDefaultSmsApp()) return false
         val saved = checkNotNull(target.persist(message)) { "SMS provider did not save the message" }
-        try {
-            if (!saved.read) {
-                try {
-                    target.notify(message, saved)
-                } catch (error: Exception) {
-                    target.notificationFailed(error)
-                }
-            }
-        } finally {
-            // Clear the journal only after the alert attempt. A crash before this point
-            // replays against the existing provider row and can replace the same notification.
-            target.complete(message.key)
+        val alert = if (saved.read) SmsAlert.READ else try {
+            target.notify(message, saved)
+        } catch (error: Exception) {
+            target.notificationFailed(error)
+            SmsAlert.FAILED
         }
+        // A crash before completion replays against the existing provider row.
+        target.complete(message.key, alert)
         return true
     }
 }

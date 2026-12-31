@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../src/rust/api/engine.dart';
 import 'models.dart';
+import 'search_index.dart';
 
 typedef MessageRecord = Map<String, dynamic>;
 
@@ -27,12 +28,7 @@ class MessageRepository {
     MessageRecord? arguments,
   ]) => _list(method, arguments);
 
-  Future<bool> hasAccess() async {
-    final state = await _map('access');
-    return state['defaultApp'] == true &&
-        state['readSms'] == true &&
-        state['sendSms'] == true;
-  }
+  Future<bool> hasAccess() async => (await access()).ready;
 
   Future<Map<String, dynamic>> _map(
     String method, [
@@ -120,33 +116,35 @@ class MessageRepository {
     }
   }
 
-  Future<int> indexSearchCorpus() async {
-    if (!await initEngine()) return 0;
-    final rows = await _list('searchCorpus');
-    return indexMessages(
-      docs: [
-        for (final row in rows)
-          SearchDoc(
-            id: (row['id'] as num?)?.toInt() ?? 0,
-            threadId: (row['threadId'] as num?)?.toInt() ?? 0,
-            address: '${row['address'] ?? ''}',
-            body: '${row['body'] ?? ''}',
-            date: (row['date'] as num?)?.toInt() ?? 0,
-            read: row['read'] == true,
-          ),
-      ],
-    );
+  static final _searchIndex = SearchIndex(
+    replace: (docs) => indexMessages(docs: docs),
+    append: (docs) => appendMessages(docs: docs),
+  );
+
+  Future<void> releaseSearchIndex() => _searchIndex.release();
+
+  Future<int> indexSearchCorpus() =>
+      _searchIndex.rebuild((cursor) => _map('searchCorpus', cursor));
+
+  Future<Set<int>> matchingThreadIds(String query) async {
+    final matches = await _channel.invokeListMethod<int>('matchingThreadIds', {
+      'query': query,
+    });
+    return matches?.toSet() ?? const {};
   }
 
   Future<List<ThreadSummary>> conversations({
     String query = '',
     String filter = 'all',
   }) async {
-    final rows = await _list('conversations', {
+    final rows = await _channel.invokeListMethod<dynamic>('conversations', {
       'query': query,
       'filter': filter,
     });
-    return rows.map(ThreadSummary.fromMap).toList(growable: false);
+    return (rows ?? const [])
+        .whereType<Map>()
+        .map(ThreadSummary.fromMap)
+        .toList(growable: false);
   }
 
   Future<List<SmsMessage>> messages({
@@ -155,13 +153,16 @@ class MessageRepository {
     int? beforeDate,
     int limit = 80,
   }) async {
-    final rows = await _list('messages', {
+    final rows = await _channel.invokeListMethod<dynamic>('messages', {
       'threadId': threadId,
       if (before != null) 'before': before,
       if (beforeDate != null) 'beforeDate': beforeDate,
       'limit': limit,
     });
-    return rows.map(SmsMessage.fromMap).toList(growable: false);
+    return (rows ?? const [])
+        .whereType<Map>()
+        .map(SmsMessage.fromMap)
+        .toList(growable: false);
   }
 
   Future<int?> send({
@@ -387,33 +388,34 @@ class MessageRepository {
   ) async {
     if (threads.isEmpty) return threads;
     try {
-      final insights = await analyzeMessagesRust(
-        bodies: threads.map((thread) => thread.preview).toList(growable: false),
-      );
-      if (insights.length != threads.length) return threads;
-      return [
-        for (var index = 0; index < threads.length; index++)
-          ThreadSummary(
-            threadId: threads[index].threadId,
-            address: threads[index].address,
-            displayName: threads[index].displayName,
-            preview: threads[index].preview,
-            date: threads[index].date,
-            unread: threads[index].unread,
-            subscriptionId: threads[index].subscriptionId,
-            messageType: threads[index].messageType,
-            pinned: threads[index].pinned,
-            archived: threads[index].archived,
-            blocked: threads[index].blocked,
-            category: categoryFrom(insights[index].category),
-            otp: insights[index].otp,
-            recipients: threads[index].recipients,
-            count: threads[index].count,
-            hasMms: threads[index].hasMms,
-            latestId: threads[index].latestId,
-            latestBody: threads[index].latestBody,
-          ),
-      ];
+      // Limit both the request and the decoded Rust results. Most rows already
+      // have the correct default category and can be shared without a copy.
+      List<ThreadSummary>? updated;
+      for (var start = 0; start < threads.length;) {
+        final bodies = <String>[];
+        var units = 0;
+        while (start + bodies.length < threads.length &&
+            bodies.length < 384 &&
+            units < 128 * 1024) {
+          final preview = threads[start + bodies.length].preview;
+          bodies.add(preview);
+          units += preview.length;
+        }
+        final insights = await analyzeMessagesRust(bodies: bodies);
+        if (insights.length != bodies.length) return threads;
+        for (var i = 0; i < insights.length; i++) {
+          final row = threads[start + i];
+          final category = categoryFrom(insights[i].category);
+          final otp = insights[i].otp;
+          if (row.category == category && row.otp == otp) continue;
+          updated ??= threads.toList(growable: false);
+          updated[start + i] = row.copyWith(
+            analysis: (category: category, otp: otp),
+          );
+        }
+        start += bodies.length;
+      }
+      return updated ?? threads;
     } catch (_) {
       return threads;
     }

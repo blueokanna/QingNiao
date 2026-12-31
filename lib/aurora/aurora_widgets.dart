@@ -65,6 +65,7 @@ class AuroraGlass extends StatelessWidget {
     this.padding,
     this.margin,
     this.radius = 26,
+    this.corners,
     this.color,
     this.gradient,
     this.border = true,
@@ -79,6 +80,7 @@ class AuroraGlass extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
   final EdgeInsetsGeometry? margin;
   final double radius;
+  final BorderRadius? corners;
   final Color? color;
   final List<Color>? gradient;
   final bool border;
@@ -93,7 +95,7 @@ class AuroraGlass extends StatelessWidget {
     final aurora = context.aurora;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final shape = RoundedSuperellipseBorder(
-      borderRadius: BorderRadius.circular(radius),
+      borderRadius: corners ?? BorderRadius.circular(radius),
     );
     return Container(
       width: width,
@@ -225,7 +227,7 @@ class AuroraIconButton extends StatelessWidget {
     this.onPressed,
     this.tooltip,
     this.badge,
-    this.size = 44,
+    this.size = 48,
     this.filled = false,
     this.color,
   });
@@ -296,9 +298,11 @@ class AuroraFilterBar extends StatelessWidget {
       child: Row(
         children: [
           for (var index = 0; index < items.length; index++) ...[
-            if (index > 0) const SizedBox(width: 8),
+            if (index > 0) const SizedBox(width: 3),
             _FilterChip(
               item: items[index],
+              first: index == 0,
+              last: index == items.length - 1,
               selected: items[index].value == selected,
               onTap: () => onSelected(items[index].value),
             ),
@@ -321,27 +325,51 @@ class AuroraFilterItem {
 class _FilterChip extends StatelessWidget {
   const _FilterChip({
     required this.item,
+    required this.first,
+    required this.last,
     required this.selected,
     required this.onTap,
   });
 
   final AuroraFilterItem item;
+  final bool first;
+  final bool last;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final scheme = context.colors;
+    final foreground = selected ? scheme.onPrimary : scheme.onSurfaceVariant;
     return FilterChip(
       selected: selected,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadiusDirectional.horizontal(
+          start: Radius.circular(first || selected ? 24 : 7),
+          end: Radius.circular(last || selected ? 24 : 7),
+        ),
+      ),
+      selectedColor: scheme.primary,
+      backgroundColor: scheme.surfaceContainerHigh,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      labelStyle: context.texts.labelLarge?.copyWith(color: foreground),
       onSelected: (_) => onTap(),
-      avatar: item.icon == null ? null : Icon(item.icon, size: 18),
+      avatar: item.icon == null
+          ? null
+          : Icon(item.icon, size: 18, color: foreground),
       label: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(item.label),
           if (item.count != null && item.count! > 0) ...[
             const SizedBox(width: 8),
-            Text('${item.count}', style: context.texts.labelSmall),
+            Text(
+              '${item.count}',
+              style: context.texts.labelMedium?.copyWith(
+                color: foreground,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
           ],
         ],
       ),
@@ -382,7 +410,6 @@ class _AuroraSearchFieldState extends State<AuroraSearchField> {
   @override
   void initState() {
     super.initState();
-    _focus.addListener(() => setState(() {}));
     _hasText = _controller.text.isNotEmpty;
     _controller.addListener(_onText);
   }
@@ -810,34 +837,40 @@ class AuroraSection extends StatelessWidget {
     return Padding(
       padding: padding,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (title != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
               child: Text(
                 title!,
-                style: context.texts.labelMedium?.copyWith(
+                style: context.texts.labelLarge?.copyWith(
                   color: context.colors.onSurfaceVariant,
-                  letterSpacing: .8,
+                  letterSpacing: .1,
                   fontWeight: FontWeight.w600,
                 ),
               ),
             ),
-          AuroraGlass(
-            border: false,
-            color: context.colors.surfaceContainerLow,
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Material(
-              type: MaterialType.transparency,
-              child: Column(children: children),
+          for (var i = 0; i < children.length; i++)
+            Padding(
+              padding: EdgeInsets.only(top: i == 0 ? 0 : 2),
+              child: Material(
+                color: context.colors.surfaceContainerLow,
+                borderRadius: connectedCorners(i, children.length),
+                clipBehavior: Clip.antiAlias,
+                child: children[i],
+              ),
             ),
-          ),
         ],
       ),
     );
   }
 }
+
+BorderRadius connectedCorners(int index, int count) => BorderRadius.vertical(
+  top: Radius.circular(index == 0 ? 24 : 6),
+  bottom: Radius.circular(index == count - 1 ? 24 : 6),
+);
 
 class AuroraSettingTile extends StatelessWidget {
   const AuroraSettingTile({
@@ -865,72 +898,67 @@ class AuroraSettingTile extends StatelessWidget {
     final color = destructive ? scheme.error : scheme.onSurface;
     return Column(
       children: [
-        Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(22),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-              child: Row(
-                children: [
-                  if (icon != null) ...[
-                    Container(
-                      width: 38,
-                      height: 38,
-                      decoration: ShapeDecoration(
-                        shape: RoundedSuperellipseBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        color:
-                            (destructive
-                                    ? scheme.errorContainer
-                                    : scheme.secondaryContainer)
-                                .withValues(alpha: .7),
+        InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+            child: Row(
+              children: [
+                if (icon != null) ...[
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: ShapeDecoration(
+                      shape: RoundedSuperellipseBorder(
+                        borderRadius: BorderRadius.circular(14),
                       ),
-                      child: Icon(
-                        icon,
-                        size: 19,
-                        color: destructive
-                            ? scheme.onErrorContainer
-                            : scheme.onSecondaryContainer,
-                      ),
+                      color:
+                          (destructive
+                                  ? scheme.errorContainer
+                                  : scheme.secondaryContainer)
+                              .withValues(alpha: .7),
                     ),
-                    const SizedBox(width: 14),
-                  ],
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          style: context.texts.titleSmall?.copyWith(
-                            color: color,
-                          ),
-                        ),
-                        if (subtitle != null) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            subtitle!,
-                            style: context.texts.bodySmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ],
+                    child: Icon(
+                      icon,
+                      size: 19,
+                      color: destructive
+                          ? scheme.onErrorContainer
+                          : scheme.onSecondaryContainer,
                     ),
                   ),
-                  if (trailing != null) ...[
-                    const SizedBox(width: 12),
-                    trailing!,
-                  ] else if (onTap != null)
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      size: 20,
-                      color: scheme.onSurfaceVariant,
-                    ),
+                  const SizedBox(width: 14),
                 ],
-              ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: context.texts.titleSmall?.copyWith(color: color),
+                      ),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle!,
+                          style: context.texts.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (trailing != null) ...[
+                  const SizedBox(width: 12),
+                  trailing!,
+                ] else if (onTap != null)
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: scheme.onSurfaceVariant,
+                  ),
+              ],
             ),
           ),
         ),
@@ -964,12 +992,7 @@ class AuroraBadge extends StatelessWidget {
         shape: RoundedSuperellipseBorder(
           borderRadius: BorderRadius.circular(99),
         ),
-        gradient: LinearGradient(
-          colors: [
-            scheme.primary,
-            Color.lerp(scheme.primary, scheme.tertiary, .6)!,
-          ],
-        ),
+        color: scheme.onPrimaryFixedVariant,
       ),
       alignment: Alignment.center,
       child: Text(
@@ -978,7 +1001,7 @@ class AuroraBadge extends StatelessWidget {
           fontSize: small ? 10 : 11,
           height: 1.3,
           fontWeight: FontWeight.w700,
-          color: scheme.onPrimary,
+          color: scheme.primaryFixed,
           fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
@@ -1126,7 +1149,10 @@ class AuroraNavBar extends StatelessWidget {
         // Filter the live scene only inside the capsule. No snapshots or
         // animation timer: the compositor updates this when its backdrop paints.
         child: BackdropFilter(
-          enabled: sigma > 0,
+          enabled:
+              sigma > 0 &&
+              settings?.lowPowerAurora != true &&
+              !MediaQuery.highContrastOf(context),
           filter: _blurFilters.putIfAbsent(
             sigma,
             () => ui.ImageFilter.blur(
@@ -1150,16 +1176,13 @@ class AuroraNavBar extends StatelessWidget {
                 context,
                 AuroraMotion.base,
               ),
-              height: 80,
+              height: 76,
               backgroundColor: scheme.surfaceContainer.withValues(
                 alpha: tintOpacity,
               ),
               surfaceTintColor: Colors.transparent,
               shadowColor: Colors.transparent,
               elevation: 0,
-              indicatorShape: RoundedSuperellipseBorder(
-                borderRadius: BorderRadius.circular(18),
-              ),
               destinations: [
                 for (final destination in destinations)
                   GestureDetector(
@@ -1254,6 +1277,15 @@ class AuroraNavDestination {
   final String label;
   final int badge;
   final VoidCallback? onLongPress;
+
+  Widget railIcon(bool selected) => GestureDetector(
+    onLongPress: onLongPress,
+    child: Badge.count(
+      count: badge,
+      isLabelVisible: badge > 0,
+      child: Icon(selected ? selectedIcon : icon),
+    ),
+  );
 }
 
 class AuroraFab extends StatelessWidget {
@@ -1280,9 +1312,9 @@ class AuroraFab extends StatelessWidget {
       return FloatingActionButton.extended(
         onPressed: onTap,
         tooltip: tooltip,
-        backgroundColor: scheme.primary,
-        foregroundColor: scheme.onPrimary,
-        elevation: 3,
+        backgroundColor: scheme.onPrimaryFixedVariant,
+        foregroundColor: scheme.primaryFixed,
+        elevation: 2,
         shape: RoundedSuperellipseBorder(
           borderRadius: BorderRadius.circular(24),
         ),
