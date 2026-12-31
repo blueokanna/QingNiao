@@ -12,7 +12,7 @@
 | `release_tag` 非空但 `production=false` | 立即失败，不能用 Debug APK 创建 Release |
 | 推送 Git 标签 | 不触发发布；需要维护者手动运行工作流 |
 
-当前源码版本为 **`0.1.4+1`**，Android 清单使用 `versionName=0.1.4` 和 `versionCode=4011`。发布对应标签为 **`v0.1.4`**。工作流只接受形如 `v<major>.<minor>.<patch>` 的稳定版标签，从该标签的 `pubspec.yaml` 读取版本名和构建号，构建后再与 APK 清单逐项核对。
+当前源码版本为 **`0.1.4+4011`**，Android 清单使用 `versionName=0.1.4` 和 `versionCode=4011`。发布对应标签为 **`v0.1.4`**。工作流只接受形如 `v<major>.<minor>.<patch>` 的稳定版标签，从该标签的 `pubspec.yaml` 读取版本名和构建号，构建后再与 APK 清单逐项核对。
 
 旧版按 ABI 分包曾使用架构偏移，已核对的 arm64 设备上 0.1.1 的实际 `versionCode` 为 2008，历史 x86_64 APK 的版本代码进入了 4000 段。0.1.2 的统一包使用 4009，0.1.3 使用 4010，0.1.4 使用 4011。后续发布需要高于所有已分发 APK 的实际版本代码。发布器与更新器接受 **`1..2100000000`**，Android 侧以 `longVersionCode` 读取已安装版本。
 
