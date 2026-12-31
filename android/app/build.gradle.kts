@@ -43,6 +43,9 @@ android {
 
     buildFeatures { buildConfig = true }
 
+    // AGP's universal split includes transitive x86 libraries even though Flutter has no x86 release engine.
+    packaging { jniLibs.excludes += "**/x86/*.so" }
+
     signingConfigs {
         if (hasReleaseCredentials) {
             create("production") {

@@ -44,6 +44,10 @@ internal object AppUpdatePolicy {
     private val assetPath = Regex("/(?i:$REPOSITORY)/releases/download/(v[0-9]+\\.[0-9]+\\.[0-9]+)/([^/]+)")
     private val assetNames = UpdatePackage.entries.map { it.fileName } + "update.json"
 
+    fun assetApiUrl(raw: String) = raw.matches(
+        Regex("https://api\\.github\\.com/repos/$REPOSITORY/releases/assets/[1-9][0-9]*"),
+    )
+
     fun releaseAsset(raw: String, tag: String? = null, name: String? = null): Boolean = runCatching {
         val uri = URI(raw)
         val match = assetPath.matchEntire(uri.rawPath) ?: return false

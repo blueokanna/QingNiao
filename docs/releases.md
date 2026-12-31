@@ -9,6 +9,7 @@
 | PR、推送 `main` / `master`，或手动运行且 `production=false`、`release_tag` 留空 | Debug 验证产物；不生成 `update.json`，不创建 Release |
 | 手动运行，`production=true`、`release_tag` 留空 | 按所选提交生成三个生产签名 APK 与 `update.json`，仅上传 Actions artifact |
 | 手动运行，`production=true`、填写未发布的稳定版标签 | 检出已有标签、核验版本并创建 Release 草稿 |
+| 运行 [Publish Android rebuild](../.github/workflows/android-rebuild.yml) | 用已验证的正式构建更新同一版本的 Latest，保留原始标签和历史附件 |
 | `release_tag` 非空但 `production=false` | 立即失败，不能用 Debug APK 创建 Release |
 | 推送 Git 标签 | 不触发发布；需要维护者手动运行工作流 |
 
@@ -32,7 +33,7 @@
 
 密钥库路径由 CI 注入 `QINGNIAO_KEYSTORE_PATH`，无需另外配置 secret。证书指纹是公开标识，使用 secret 是为了集中配置，不能代替私钥保护。可以在可信本机通过 `keytool -list -v -keystore <生产密钥库路径> -alias <生产别名>` 交互输入密码，核对输出的证书 SHA256。不要在日志打印密钥库 Base64 或密码，不要生成临时“生产密钥”来通过校验，也不要把开发机 `debug.keystore` 配成生产密钥。
 
-工作流使用自动提供的 `GITHUB_TOKEN`，仅 Release job 申请 `contents: write` 和 `actions: read`，无需个人访问令牌。仓库策略必须允许这些 job 权限。仅从已审核的分支运行生产构建、选择可信标签，因为构建过程会执行标签内的代码。缺少任意 secret、Gradle 缺少签名凭据、签名验证失败或证书指纹不匹配都会失败；临时密钥库在 `always()` 清理步骤删除。
+工作流使用自动提供的 `GITHUB_TOKEN`，只有发布任务申请 `contents: write` 和 `actions: read`，无需个人访问令牌。仓库策略必须允许这些 job 权限。仅从已审核的分支运行生产构建、选择可信标签，因为构建过程会执行标签内的代码。缺少任意 secret、Gradle 缺少签名凭据、签名验证失败或证书指纹不匹配都会失败。临时密钥库在 `always()` 清理步骤删除。
 
 ## 发布产物与检查
 
@@ -67,15 +68,25 @@
 
 下载使用独立原生线程及 64 KiB 缓冲区，不占用短信处理队列，不把完整 APK 读入 Dart 内存。只接受指定 GitHub 仓库的 Release 附件及明确允许的 HTTPS 资产跳转，校验长度、SHA-256、包名、版本和当前安装包的签名者，并拒绝 debuggable / testOnly 包。安装前再次校验私有缓存文件；损坏或校验失败后可重新下载。下载不会自动安装：需要用户允许本应用安装来源，再点击安装，由 Android 系统安装器确认。
 
-GitHub 不可达、限流或正式 Release 缺少有效附件时会显示检查失败。Latest 接口返回 404 时显示「暂无可用的正式发布版本」。
+如果下载地址连接失败或返回临时错误，更新器可使用同一个 GitHub Release 中的附件 ID，通过官方 API 重试。GitHub 返回 SHA-256 时，会额外核对清单和对应的 APK 摘要。文件内容或签名校验失败时终止更新。GitHub 不可达、限流或正式 Release 缺少有效附件时会显示检查失败。Latest 接口返回 404 时显示「暂无可用的正式发布版本」。
 
 ## 从草稿启用在线更新
 
 1. 提交该版本的全部源码和发布工具，确认目标标签已经推送并指向通过 CI 的提交。工作流不会移动标签。
 2. 在 Actions 的 **Android delivery → Run workflow** 选择维护分支，填写尚未创建 Release 的稳定版 `release_tag`，勾选 `production`。
-3. 工作流通过后，在 Releases 打开生成的草稿。核对两个必需附件、版本、源提交、生产证书指纹和散列；补充变更说明，并在目标设备验证安装、升级和主要功能。
+3. 工作流通过后，在 Releases 打开生成的草稿。核对三个 APK、`update.json`、源提交、生产证书指纹和散列。补充变更说明，并在目标设备验证安装、升级和主要功能。
 4. 维护者确认后，将草稿发布为**非 prerelease 的正式 Release**，并设为 **Latest**。只有完成这一步才对在线更新可见。
-5. 检查 [GitHub latest API](https://api.github.com/repos/blueokanna/qingniao/releases/latest) 返回该 Release，`draft=false`、`prerelease=false` 且 `assets` 包含上述两个附件。
+5. 检查 [GitHub latest API](https://api.github.com/repos/blueokanna/qingniao/releases/latest) 返回该 Release，`draft=false`、`prerelease=false` 且 `assets` 包含三个 APK 和更新清单。
+
+### 同版本追加正式构建
+
+1. 保持三段版本名不变，设置新的 Flutter 构建号并增加 Android 版本码。从默认分支运行 **Android delivery**，勾选 `production` 并留空 `release_tag`。下载 `qingniao-android` 验收，记录工作流运行 ID。
+2. 为通过验收的源码提交创建并推送 `v<版本名>+<Flutter 构建号>` 标签。保留原 `v<版本名>` 标签，保证旧版客户端可以继续使用稳定版下载地址。
+3. 在默认分支手动运行 **Publish Android rebuild**，填写 `production_run`、当前线上 Android 版本码 `previous_code` 和新发布说明 `notes`。此操作会直接更新公开的 Latest。工作流核对构建来源、源码标签、签名及重新生成的清单，并拒绝降级、跨版本替换或修改不可变的 Release。
+4. 工作流先上传有临时前缀的文件并核对 GitHub 返回的 SHA-256，再将有变化的原附件重命名为 `archive-<旧版本码>-<文件名>.bak`。未变化的文件原样保留。最后切换 `update.json`，然后验证全部正式文件。GitHub 逐个重命名附件，切换时检查更新可能短暂失败，稍后可重试。
+5. 确认公开的三个 APK、`SHA256SUMS` 和 `update.json` 与已验收的产物一致，并从旧正式版检查应用内升级。GitHub 自动生成的源码压缩包仍对应初始标签，最新源码以 `source-commit.txt` 和追加构建的标签为准。
+
+### 客户端兼容性
 
 旧版客户端读取顶层通用包信息。新版以 `Build.SUPPORTED_ABIS` 首选 ABI 匹配 `variants`，没有相应条目时使用通用包。对于已声明的分包，文件名、Release 标签、附件大小、校验值或实际 ABI 不符都会中止更新。下载链接只来自同一正式 Release，安装前再次验证完整性、签名、版本和原生库。用户仍需在系统安装器确认。
 

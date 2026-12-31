@@ -201,7 +201,7 @@ powershell -File tool/build-release.ps1 -SplitAbi
 powershell -File tool/build-release.ps1 -Bundle
 ```
 
-手动运行 Android delivery 工作流可生成生产签名的 APK 和 `update.json`，并创建 Release 草稿。发布为 Latest 后，应用在启动、恢复前台及持续前台使用期间检查更新。常规检查间隔为 5 分钟，检查失败后自动重试间隔为 30 分钟。用户可在设置中立即检查、关闭自动检查，或下载更新并交由 Android 确认安装。签名配置及发布步骤见 [发布与在线更新](docs/releases.md)。
+手动运行 Android delivery 工作流可生成生产签名的 ARMv7、ARMv8、Universal 三个 APK 和 `update.json`，并创建 Release 草稿。为同一版本追加构建时，可通过 Publish Android rebuild 工作流更新已发布的附件。发布为 Latest 后，应用在启动、恢复前台及持续前台使用期间检查更新。常规检查间隔为 5 分钟，检查失败后自动重试间隔为 30 分钟。用户可在设置中立即检查、关闭自动检查，或下载更新并交由 Android 确认安装。签名配置及发布步骤见 [发布与在线更新](docs/releases.md)。
 
 ## 可选联网功能
 

@@ -203,7 +203,7 @@ powershell -File tool/build-release.ps1 -SplitAbi
 powershell -File tool/build-release.ps1 -Bundle
 ```
 
-The manual Android delivery workflow builds a production-signed APK and `update.json` and can attach both to a Release draft. After publication as Latest, the app checks at startup, on resume and every five minutes in the foreground. A failed check extends the automatic retry interval to 30 minutes. Settings lets users check immediately, disable automatic checks or download an update for Android to install with their confirmation. See the [release and update guide](docs/releases.md) for signing and publication.
+The Android delivery workflow builds production-signed ARMv7, ARMv8 and Universal APKs and `update.json` and can attach them to a Release draft. Publish Android rebuild can deliver a reviewed build under the same stable tag. After publication as Latest, the app checks at startup, on resume and every five minutes in the foreground. A failed check extends the automatic retry interval to 30 minutes. Settings lets users check immediately, disable automatic checks or download an update for Android to install with their confirmation. See the [release and update guide](docs/releases.md) for signing and publication.
 
 ## Optional networking
 

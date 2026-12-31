@@ -6,6 +6,7 @@ import android.os.Build
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -94,10 +95,8 @@ internal object AppUpdates {
         }
         val manifestAsset = asset("update.json")
         require(manifestAsset.getLong("size") in 1..AppUpdatePolicy.MAX_METADATA_BYTES.toLong())
-        val manifestUrl = manifestAsset.getString("browser_download_url")
-        require(AppUpdatePolicy.releaseAsset(manifestUrl, tag, "update.json"))
-        val connection = open(manifestUrl)
-        val manifest = try { readJson(connection) } finally { connection.disconnect() }
+        val connection = openAsset(AppUpdateManifest.asset(manifestAsset, tag, "update.json"))
+        val manifest = try { readJson(connection, manifestAsset) } finally { connection.disconnect() }
         val version = manifest.getString("versionName")
         require(tag == "v$version")
         val download = AppUpdateManifest.select(manifest, Build.SUPPORTED_ABIS, ::asset)
@@ -121,11 +120,11 @@ internal object AppUpdates {
         executor.execute {
             var part: File? = null
             try {
-                val downloadFile = File(directory(context), "update.part")
+                val downloadFile = File(directory(context), "update.part.apk")
                 part = downloadFile
                 val digest = MessageDigest.getInstance("SHA-256")
                 val started = System.nanoTime()
-                open(candidate.download.url).let { connection ->
+                openAsset(candidate.download.asset).let { connection ->
                     try {
                         require(connection.responseCode == HttpURLConnection.HTTP_OK)
                         val declared = connection.contentLengthLong
@@ -243,7 +242,7 @@ internal object AppUpdates {
         } finally { connection.disconnect() }
     }
 
-    private fun readJson(connection: HttpURLConnection): JSONObject {
+    private fun readJson(connection: HttpURLConnection, asset: JSONObject? = null): JSONObject {
         require(connection.responseCode == HttpURLConnection.HTTP_OK)
         require(connection.contentLengthLong <= AppUpdatePolicy.MAX_METADATA_BYTES)
         val started = System.nanoTime()
@@ -258,22 +257,47 @@ internal object AppUpdates {
                 bytes.write(buffer, 0, count)
             }
         }
+        if (asset != null) {
+            require(bytes.size().toLong() == AppUpdateManifest.integer(asset, "size"))
+            if (!asset.isNull("digest")) {
+                val sha256 = hex(MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()))
+                require(asset.getString("digest") == "sha256:$sha256")
+            }
+        }
         return JSONObject(bytes.toString(Charsets.UTF_8.name()))
     }
 
-    private fun open(initial: String, api: Boolean = false): HttpURLConnection {
+    // Retry only transport failures. Invalid redirects, manifests and APKs must fail closed.
+    private fun openAsset(asset: AppUpdateManifest.Asset): HttpURLConnection {
+        val alternate = asset.apiUrl ?: return open(asset.url)
+        try {
+            val connection = open(asset.url)
+            val code = connection.responseCode
+            if (code !in 500..599 && code !in setOf(403, 404, 408, 429)) return connection
+            connection.disconnect()
+        } catch (_: IOException) {
+            // The GitHub download host and the release API can have different reachability.
+        }
+        return open(alternate, binaryApi = true)
+    }
+
+    private fun open(initial: String, api: Boolean = false, binaryApi: Boolean = false): HttpURLConnection {
         var url = initial
-        repeat(6) {
-            require(if (api) url == AppUpdatePolicy.LATEST_URL else AppUpdatePolicy.downloadUrl(url))
+        repeat(6) { hop ->
+            require(when {
+                api -> url == AppUpdatePolicy.LATEST_URL
+                binaryApi && hop == 0 -> AppUpdatePolicy.assetApiUrl(url)
+                else -> AppUpdatePolicy.downloadUrl(url)
+            })
             val connection = URL(url).openConnection() as HttpURLConnection
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = 15_000
+            connection.connectTimeout = if (!api && !binaryApi && hop == 0) 8_000 else 15_000
             connection.readTimeout = 20_000
             connection.setRequestProperty("User-Agent", "Qingniao-Android-Updater")
             connection.setRequestProperty("Accept-Encoding", "identity")
-            if (api) {
-                latestEtag?.let { connection.setRequestProperty("If-None-Match", it) }
-                connection.setRequestProperty("Accept", "application/vnd.github+json")
+            if (api || (binaryApi && hop == 0)) {
+                if (api) latestEtag?.let { connection.setRequestProperty("If-None-Match", it) }
+                connection.setRequestProperty("Accept", if (api) "application/vnd.github+json" else "application/octet-stream")
                 connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
             }
             try {

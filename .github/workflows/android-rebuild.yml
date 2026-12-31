@@ -1,0 +1,76 @@
+name: Publish Android rebuild
+
+# A same-version rebuild must keep the stable tag and universal URL used by older clients.
+on:
+  workflow_dispatch:
+    inputs:
+      production_run:
+        description: Successful Android delivery production run ID on the default branch
+        type: string
+        required: true
+      previous_code:
+        description: Currently published Android versionCode to replace
+        type: string
+        required: true
+      notes:
+        description: Release notes for the reviewed build
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-publish-rebuild
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PRODUCTION_RUN: ${{ inputs.production_run }}
+      PREVIOUS_CODE: ${{ inputs.previous_code }}
+      RELEASE_NOTES: ${{ inputs.notes }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify production workflow, source tag and signed APKs
+        shell: bash
+        env:
+          QINGNIAO_SIGNING_CERT_SHA256: ${{ secrets.ANDROID_SIGNING_CERT_SHA256 }}
+        run: |
+          [[ "$PRODUCTION_RUN" =~ ^[1-9][0-9]*$ && "$PREVIOUS_CODE" =~ ^[1-9][0-9]*$ ]]
+          run=$(gh api "repos/$GH_REPO/actions/runs/$PRODUCTION_RUN")
+          jq -e --arg branch "$GITHUB_REF_NAME" --arg repo "$GH_REPO" '
+            .path == ".github/workflows/android-delivery.yml" and .event == "workflow_dispatch" and
+            .conclusion == "success" and .head_branch == $branch and .head_repository.full_name == $repo' <<< "$run"
+          sha=$(jq -r '.head_sha' <<< "$run")
+          git merge-base --is-ancestor "$sha" HEAD
+          gh run download "$PRODUCTION_RUN" --name qingniao-android --dir delivery
+          test "$(cat delivery/source-commit.txt)" = "$sha"
+          test "$(cat delivery/delivery-tools-commit.txt)" = "$sha"
+          tag=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          mkdir -p source/android
+          git show "$sha:pubspec.yaml" > source/pubspec.yaml
+          git show "$sha:android/gradle.properties" > source/android/gradle.properties
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+          fi
+          python3 tool/generate_release_metadata.py create --pubspec source/pubspec.yaml --tag "$tag" \
+            --apk delivery/qingniao-release.apk --armv7 delivery/qingniao-armv7.apk --armv8 delivery/qingniao-armv8.apk \
+            --apkanalyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" \
+            --apksigner "$ANDROID_HOME/build-tools/36.0.0/apksigner" --output verified.json
+          cmp verified.json delivery/update.json
+          build=$(jq -r .buildNumber verified.json)
+          test "$(git rev-parse --verify "refs/tags/$tag+$build^{commit}")" = "$sha"
+      - name: Preserve historical assets and publish verified update
+        run: python3 tool/publish_android_rebuild.py

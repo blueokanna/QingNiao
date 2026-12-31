@@ -4,7 +4,21 @@ import org.json.JSONObject
 
 /** The top level stays readable by clients that only know the universal APK. */
 internal object AppUpdateManifest {
-    data class Download(val target: UpdatePackage, val size: Long, val sha256: String, val url: String)
+    data class Asset(val url: String, val id: Long?) {
+        val apiUrl: String? get() = id?.let {
+            "https://api.github.com/repos/${AppUpdatePolicy.REPOSITORY}/releases/assets/$it"
+        }
+    }
+
+    data class Download(val target: UpdatePackage, val size: Long, val sha256: String, val asset: Asset)
+
+    fun asset(item: JSONObject, tag: String, name: String): Asset {
+        val url = item.getString("browser_download_url")
+        require(AppUpdatePolicy.releaseAsset(url, tag, name))
+        // Build the alternate endpoint from the release's asset ID, never a URL in update.json.
+        val id = if (item.has("id")) integer(item, "id").also { require(it > 0) } else null
+        return Asset(url, id)
+    }
 
     fun integer(value: JSONObject, key: String): Long = when (val number = value.get(key)) {
         is Int -> number.toLong()
@@ -25,9 +39,8 @@ internal object AppUpdateManifest {
             require(AppUpdatePolicy.validDigest(sha256))
             val attached = asset(target.fileName)
             require(integer(attached, "size") == size)
-            val url = attached.getString("browser_download_url")
-            require(AppUpdatePolicy.releaseAsset(url, "v$version", target.fileName))
-            return Download(target, size, sha256, url)
+            if (!attached.isNull("digest")) require(attached.getString("digest") == "sha256:$sha256")
+            return Download(target, size, sha256, AppUpdateManifest.asset(attached, "v$version", target.fileName))
         }
         val universal = resolve(UpdatePackage.UNIVERSAL, manifest)
         val preferred = UpdatePackage.preferred(supportedAbis)

@@ -182,7 +182,6 @@ jobs:
             "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
           done
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "build/delivery/qingniao-$mode.apk" > build/delivery/signature.txt
-          (cd android && chmod +x gradlew && ./gradlew testDebugUnitTest lintDebug --no-daemon)
           git rev-parse HEAD > build/delivery/source-commit.txt
           git -C .delivery-tools rev-parse HEAD > build/delivery/delivery-tools-commit.txt
           flutter --version --machine > build/delivery/flutter-version.json
@@ -208,6 +207,11 @@ jobs:
         if: always()
         shell: bash
         run: rm -f -- "$RUNNER_TEMP/qingniao-release.jks"
+      - name: Run Android unit tests and lint without release credentials
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest lintDebug --no-daemon
       - name: Preserve validation reports
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
